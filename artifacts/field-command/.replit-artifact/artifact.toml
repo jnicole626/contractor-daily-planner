@@ -1,0 +1,27 @@
+kind = "web"
+previewPath = "/"
+title = "Field Command"
+version = "1.0.0"
+id = "artifacts/field-command"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 22610
+
+[services.development]
+run = "pnpm --filter @workspace/field-command run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/field-command", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/field-command/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "22610"
+BASE_PATH = "/"
