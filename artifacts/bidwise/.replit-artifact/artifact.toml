@@ -1,0 +1,28 @@
+kind = "web"
+previewPath = "/"
+title = "Bidwise"
+description = "A fair-market bid generator for independent contractors. Enter the job, location, and scope to get a transparent estimate grounded in local benchmark rates and adjustable cost assumptions."
+version = "1.0.0"
+id = "artifacts/bidwise"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 23499
+
+[services.development]
+run = "pnpm --filter @workspace/bidwise run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/bidwise", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/bidwise/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "23499"
+BASE_PATH = "/"
