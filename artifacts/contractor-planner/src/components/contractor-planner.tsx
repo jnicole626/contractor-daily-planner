@@ -1,0 +1,1461 @@
+import {
+  Activity,
+  AlertCircle,
+  AlertTriangle,
+  ArrowDownToLine,
+  BriefcaseBusiness,
+  CalendarDays,
+  Calculator,
+  Check,
+  CheckCircle2,
+  Clock3,
+  ClipboardCheck,
+  CloudRain,
+  CloudSun,
+  DollarSign,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  HardHat,
+  Home,
+  Leaf,
+  Menu,
+  Paintbrush,
+  PanelLeftClose,
+  Phone,
+  Plus,
+  Printer,
+  Receipt,
+  Save,
+  Settings2,
+  ShieldCheck,
+  Trash2,
+  Trees,
+  TrendingDown,
+  TrendingUp,
+  Thermometer,
+  Truck,
+  Upload,
+  UserCheck,
+  Users,
+  Wind,
+  Wrench,
+  X,
+  XCircle,
+} from 'lucide-react';
+import { useEffect, useMemo, useState, type ChangeEvent, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+
+type BidCategory = 'Handyman' | 'Lawn Care' | 'Landscape';
+type BidStatus = 'draft' | 'approved' | 'denied';
+type JobProgress = 'not_started' | 'scheduled' | 'in_progress' | 'complete';
+type PanelId = 'bid' | 'timesheets' | 'morning' | 'site' | 'materials' | 'financials' | 'compliance' | 'clients';
+
+type BidLine = {
+  id: string;
+  category: BidCategory;
+  service: string;
+  unit: string;
+  qty: number;
+  rate: number;
+};
+
+type BidDraft = {
+  id: string;
+  jobName: string;
+  client: string;
+  address: string;
+  contact: string;
+  siteType: string;
+  startDate: string;
+  crew: string;
+  scope: string;
+  siteNotes: string;
+  clientNotes: string;
+  overhead: number;
+  lines: BidLine[];
+  readiness: Record<string, boolean>;
+  status: BidStatus;
+  progress: JobProgress;
+  updatedAt: string;
+};
+
+type PlannerSettings = {
+  companyName: string;
+  estimatorName: string;
+  defaultOverhead: number;
+  logoDataUrl?: string;
+};
+
+type TimesheetEntry = {
+  id: string;
+  date: string;
+  job: string;
+  worker: string;
+  role: string;
+  start: string;
+  end: string;
+  breakMinutes: number;
+  notes: string;
+};
+
+type Invoice = {
+  id: string;
+  estimateId: string;
+  jobName: string;
+  client: string;
+  address: string;
+  amount: number;
+  overhead: number;
+  lines: BidLine[];
+  issuedAt: string;
+  status: 'ready';
+};
+
+const LIBRARY: Record<BidCategory, { service: string; unit: string; rate: number }[]> = {
+  Handyman: [
+    { service: 'Drywall patch & texture match', unit: 'opening', rate: 185 },
+    { service: 'Interior door install / adjustment', unit: 'door', rate: 325 },
+    { service: 'Baseboard or trim repair', unit: 'linear ft', rate: 8.5 },
+    { service: 'Cabinet / drawer repair', unit: 'hour', rate: 78 },
+    { service: 'Fixture, faucet or hardware swap', unit: 'fixture', rate: 145 },
+    { service: 'Fence or gate repair', unit: 'section', rate: 195 },
+    { service: 'Deck board replacement', unit: 'board', rate: 42 },
+    { service: 'Interior painting & prep', unit: 'room', rate: 485 },
+    { service: 'Pressure washing', unit: 'sq ft', rate: 0.28 },
+    { service: 'Caulking / weatherproofing', unit: 'linear ft', rate: 3.25 },
+  ],
+  'Lawn Care': [
+    { service: 'Mow, edge & blow', unit: 'visit', rate: 68 },
+    { service: 'Spring / fall yard cleanup', unit: 'crew hour', rate: 92 },
+    { service: 'Mulch installation', unit: 'cubic yd', rate: 78 },
+    { service: 'Core aeration', unit: '1,000 sq ft', rate: 48 },
+    { service: 'Overseeding & starter fertilizer', unit: '1,000 sq ft', rate: 82 },
+    { service: 'Leaf removal & haul-away', unit: 'crew hour', rate: 96 },
+    { service: 'Lawn fertilization', unit: 'application', rate: 54 },
+    { service: 'Irrigation inspection / blowout', unit: 'zone', rate: 24 },
+    { service: 'Shrub pruning', unit: 'shrub', rate: 26 },
+    { service: 'Weed control bed treatment', unit: '1,000 sq ft', rate: 62 },
+  ],
+  Landscape: [
+    { service: 'Landscape design & planting plan', unit: 'plan', rate: 450 },
+    { service: 'Bed prep & soil amendment', unit: 'cubic yd', rate: 92 },
+    { service: 'Native perennial planting', unit: 'plant', rate: 24 },
+    { service: 'Sod installation', unit: 'sq ft', rate: 1.85 },
+    { service: 'Paver walkway installation', unit: 'sq ft', rate: 18.5 },
+    { service: 'Retaining wall construction', unit: 'linear ft', rate: 42 },
+    { service: 'Drainage swale / downspout tie-in', unit: 'linear ft', rate: 28 },
+    { service: 'Grading & finish soil', unit: 'crew hour', rate: 110 },
+    { service: 'Tree or large shrub installation', unit: 'tree', rate: 285 },
+    { service: 'Low-voltage landscape lighting', unit: 'fixture', rate: 165 },
+  ],
+};
+
+const TABS: { id: PanelId; label: string; icon: typeof Calculator }[] = [
+  { id: 'bid', label: 'Bid Generator', icon: Calculator },
+  { id: 'timesheets', label: 'Timesheets', icon: Clock3 },
+  { id: 'morning', label: 'Morning Start', icon: CloudSun },
+  { id: 'site', label: 'Job Site', icon: HardHat },
+  { id: 'materials', label: 'Materials', icon: BriefcaseBusiness },
+  { id: 'financials', label: 'Financials', icon: Receipt },
+  { id: 'compliance', label: 'Compliance', icon: ClipboardCheck },
+  { id: 'clients', label: 'Clients & EOD', icon: Phone },
+];
+
+const INITIAL_DRAFT: BidDraft = {
+  id: 'draft-1048',
+  jobName: 'Maple Avenue Exterior Reset',
+  client: 'Elena Torres',
+  address: '418 Maple Avenue, Durham, NC 27701',
+  contact: '(919) 555-0148',
+  siteType: 'Single-family home',
+  startDate: '2024-10-19',
+  crew: '2 techs · 1 day',
+  scope: 'Refresh the front approach and repair the weathered exterior details before the October open house.',
+  siteNotes: 'Side gate is 36 in. wide. Client has two dogs. Protect stone walkway; haul green waste and debris.',
+  clientNotes: 'Warranty: 1 year on installed plant material. Weather delays may shift the start window.',
+  overhead: 18,
+  lines: [
+    { id: 'line-1', category: 'Handyman', service: 'Fence or gate repair', unit: 'section', qty: 2, rate: 195 },
+    { id: 'line-2', category: 'Lawn Care', service: 'Spring / fall yard cleanup', unit: 'crew hour', qty: 3, rate: 92 },
+    { id: 'line-3', category: 'Landscape', service: 'Native perennial planting', unit: 'plant', qty: 18, rate: 24 },
+  ],
+  readiness: {
+    scope: false,
+    measurements: true,
+    materials: false,
+    start: false,
+  },
+  status: 'draft',
+  progress: 'not_started',
+  updatedAt: new Date().toISOString(),
+};
+
+const INITIAL_SETTINGS: PlannerSettings = {
+  companyName: 'Solo Stone Services',
+  estimatorName: 'M. Davis',
+  defaultOverhead: 18,
+  logoDataUrl: '/solo-stone-services-logo.png',
+};
+
+const SETTINGS_STORAGE_KEY = 'contractor-planner-settings';
+
+const INITIAL_TIMESHEETS: TimesheetEntry[] = [
+  { id: 'time-1', date: '2024-10-12', job: 'Maple Avenue Exterior Reset', worker: 'J. Martinez', role: 'Lead tech', start: '07:00', end: '15:30', breakMinutes: 30, notes: 'Fence repair and cleanup' },
+  { id: 'time-2', date: '2024-10-12', job: 'Riverside Phase 2', worker: 'T. Vance', role: 'Framer', start: '06:50', end: '15:30', breakMinutes: 30, notes: 'East wall framing' },
+];
+
+const money = (value: number) =>
+  value.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2 });
+
+function readStorage<T>(key: string, fallback: T): T {
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const value = window.localStorage.getItem(key);
+    return value ? (JSON.parse(value) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function readPlannerSettings(): PlannerSettings {
+  const stored = readStorage<Partial<PlannerSettings> | null>(SETTINGS_STORAGE_KEY, null);
+  if (!stored) return INITIAL_SETTINGS;
+  const migratingDefaultBrand = !stored.companyName || stored.companyName === 'Northline Field Co.';
+  return {
+    ...INITIAL_SETTINGS,
+    ...stored,
+    companyName: migratingDefaultBrand ? INITIAL_SETTINGS.companyName : (stored.companyName ?? INITIAL_SETTINGS.companyName),
+    logoDataUrl: migratingDefaultBrand && !stored.logoDataUrl ? INITIAL_SETTINGS.logoDataUrl : (stored.logoDataUrl ?? INITIAL_SETTINGS.logoDataUrl),
+  };
+}
+
+function normalizeInvoice(value: Partial<Invoice>): Invoice {
+  return {
+    id: value.id ?? `INV-${Date.now().toString().slice(-6)}`,
+    estimateId: value.estimateId ?? '',
+    jobName: value.jobName ?? 'Completed job',
+    client: value.client ?? '',
+    address: value.address ?? '',
+    amount: value.amount ?? 0,
+    overhead: value.overhead ?? 0,
+    lines: value.lines ?? [],
+    issuedAt: value.issuedAt ?? new Date().toISOString(),
+    status: value.status ?? 'ready',
+  };
+}
+
+function normalizeDraft(value: Partial<BidDraft>): BidDraft {
+  return {
+    ...INITIAL_DRAFT,
+    ...value,
+    status: (value.status as string) === 'sent' ? 'draft' : (value.status ?? 'draft'),
+    progress: value.progress ?? 'not_started',
+    readiness: { ...INITIAL_DRAFT.readiness, ...(value.readiness ?? {}) },
+    lines: value.lines ?? [],
+  };
+}
+
+function calculateDraftTotal(draft: BidDraft) {
+  const subtotal = draft.lines.reduce((sum, line) => sum + line.qty * line.rate, 0);
+  return subtotal + subtotal * (draft.overhead / 100);
+}
+
+function jobProgressLabel(progress: JobProgress) {
+  return {
+    not_started: 'Not started',
+    scheduled: 'Scheduled',
+    in_progress: 'In progress',
+    complete: 'Complete',
+  }[progress];
+}
+
+function bidStatusLabel(status: BidStatus) {
+  return { draft: 'Draft', approved: 'Approved', denied: 'Denied' }[status];
+}
+
+function bidStatusTone(status: BidStatus) {
+  return status === 'approved' ? 'status-green' : status === 'denied' ? 'status-red' : 'status-orange';
+}
+
+function safeFileName(value: string) {
+  return (value || 'contractor-planner').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+}
+
+function downloadText(filename: string, content: string, contentType: string) {
+  const blob = new Blob([content], { type: contentType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+async function inlineLogoForDownload(html: string, logoSource?: string) {
+  if (!logoSource?.startsWith('/')) return html;
+  try {
+    const response = await fetch(logoSource);
+    if (!response.ok) return html;
+    const blob = await response.blob();
+    const file = new FileReader();
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      file.onload = () => typeof file.result === 'string' ? resolve(file.result) : reject(new Error('Unable to read logo'));
+      file.onerror = () => reject(file.error ?? new Error('Unable to read logo'));
+      file.readAsDataURL(blob);
+    });
+    return html.replaceAll(`src="${escapeHtml(logoSource)}"`, `src="${dataUrl}"`);
+  } catch {
+    return html;
+  }
+}
+
+function escapeHtml(value: string) {
+  return value.replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' }[character] ?? character));
+}
+
+function estimateHtml(draft: BidDraft, settings: PlannerSettings) {
+  const total = calculateDraftTotal(draft);
+  const lines = draft.lines.map((line) => `<tr><td>${escapeHtml(line.service)}<small>${escapeHtml(line.category)} · ${escapeHtml(line.unit)}</small></td><td>${line.qty}</td><td>${money(line.rate)}</td><td>${money(line.qty * line.rate)}</td></tr>`).join('');
+  const logo = settings.logoDataUrl ? `<img class="logo" src="${escapeHtml(settings.logoDataUrl)}" alt="Company logo" />` : '';
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(draft.jobName || 'Estimate')}</title><style>
+  body{font-family:Arial,sans-serif;color:#29231f;max-width:900px;margin:40px auto;padding:0 28px}header{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #64743b;padding-bottom:18px}.logo{max-width:120px;max-height:64px;object-fit:contain}h1{margin:5px 0;font-size:30px}h2{margin-top:28px;border-bottom:2px solid #29231f;padding-bottom:6px;text-transform:uppercase;font-size:14px;letter-spacing:.12em}p{color:#6f6258;line-height:1.55}.meta{font-size:13px;line-height:1.8}.total{border:2px solid #64743b;padding:12px;text-align:right}.total strong{display:block;font-size:25px;margin-top:4px}table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:10px 8px;border-bottom:1px solid #ddd5ca;text-align:left}th{background:#eee8df;text-transform:uppercase;font-size:11px}td:nth-child(n+2),th:nth-child(n+2){text-align:right}small{display:block;color:#8a7e73;font-size:10px;margin-top:3px}.summary{margin-left:auto;max-width:320px;line-height:1.9}.summary div{display:flex;justify-content:space-between}.summary .grand{border-top:2px solid #29231f;font-weight:bold;font-size:17px;padding-top:5px}footer{margin-top:28px;font-size:11px;color:#8a7e73}</style></head><body><header><div>${logo}<div class="meta"><strong>${escapeHtml(settings.companyName)}</strong><br>Prepared by ${escapeHtml(settings.estimatorName)}<br>Estimate ${escapeHtml(draft.id.replace('draft-', 'BID-'))}</div></div><div class="total">CLIENT PRICE<strong>${money(total)}</strong></div></header><h1>${escapeHtml(draft.jobName || 'Untitled estimate')}</h1><div class="meta">${escapeHtml(draft.client || 'Client not named')} · ${escapeHtml(draft.address || 'Address not provided')}<br>${escapeHtml(draft.contact || 'No contact provided')} · Target start ${escapeHtml(draft.startDate || 'TBD')}</div><h2>Scope of work</h2><p>${escapeHtml(draft.scope || 'No scope entered.')}</p><h2>Scope pricing</h2><table><thead><tr><th>Service</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody>${lines || '<tr><td colspan="4">No services priced.</td></tr>'}</tbody></table><div class="summary"><div><span>Direct cost subtotal</span><span>${money(total / (1 + draft.overhead / 100))}</span></div><div><span>Overhead & margin (${draft.overhead}%)</span><span>${money(total - total / (1 + draft.overhead / 100))}</span></div><div class="grand"><span>Client price</span><span>${money(total)}</span></div></div><h2>Client notes</h2><p>${escapeHtml(draft.clientNotes || 'No client notes.')}</p><footer>Valid for 30 days · Tax not included · Status: ${escapeHtml(bidStatusLabel(draft.status))}</footer></body></html>`;
+}
+
+function invoiceHtml(invoice: Invoice, draft: BidDraft, settings: PlannerSettings) {
+  const logo = settings.logoDataUrl ? `<img class="logo" src="${escapeHtml(settings.logoDataUrl)}" alt="Company logo" />` : '';
+  const rows = invoice.lines.map((line) => `<tr><td>${escapeHtml(line.service)}<small>${escapeHtml(line.category)} · ${line.qty} ${escapeHtml(line.unit)} × ${money(line.rate)}</small></td><td>${money(line.qty * line.rate)}</td></tr>`).join('');
+  const subtotal = invoice.lines.reduce((sum, line) => sum + line.qty * line.rate, 0);
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(invoice.id)}</title><style>body{font-family:Arial,sans-serif;color:#29231f;max-width:800px;margin:40px auto;padding:0 28px}.top{display:flex;justify-content:space-between;border-bottom:3px solid #64743b;padding-bottom:18px}.logo{max-width:120px;max-height:64px}.label{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#64743b;font-weight:bold}.amount{font-size:30px;font-weight:bold}h1{font-size:30px;margin:32px 0 8px}.meta{color:#6f6258;line-height:1.8}table{width:100%;margin-top:28px;border-collapse:collapse}th{background:#eee8df;text-align:left;text-transform:uppercase;font-size:11px}td,th{padding:12px 8px;border-bottom:1px solid #ddd5ca}td:last-child,th:last-child{text-align:right;font-weight:bold}small{display:block;color:#8a7e73;font-size:10px;margin-top:4px}.note{margin-top:32px;padding:16px;background:#f4eee5;color:#6f6258}</style></head><body><div class="top"><div>${logo}<div class="meta"><strong>${escapeHtml(settings.companyName)}</strong><br>${escapeHtml(settings.estimatorName)}</div></div><div style="text-align:right"><div class="label">Invoice</div><div>${escapeHtml(invoice.id)}</div><div class="meta">${new Date(invoice.issuedAt).toLocaleDateString()}</div></div></div><h1>${escapeHtml(invoice.jobName)}</h1><div class="meta">Bill to: ${escapeHtml(invoice.client || 'Client not named')}<br>${escapeHtml(invoice.address || 'Address not provided')}<br>Estimate: ${escapeHtml(draft.id.replace('draft-', 'BID-'))}</div><table><thead><tr><th>Completed estimate work</th><th>Amount</th></tr></thead><tbody>${rows || '<tr><td colspan="2">No priced work on estimate.</td></tr>'}<tr><td>Service subtotal</td><td>${money(subtotal)}</td></tr><tr><td>Overhead & margin (${invoice.overhead}%)</td><td>${money(invoice.amount - subtotal)}</td></tr><tr><td style="font-size:18px;font-weight:bold">Amount due</td><td class="amount">${money(invoice.amount)}</td></tr></tbody></table><div class="note">This invoice was generated from the approved estimate when the job was marked complete.</div></body></html>`;
+}
+
+function timesheetHours(entry: TimesheetEntry) {
+  const [startHour, startMinute] = entry.start.split(':').map(Number);
+  const [endHour, endMinute] = entry.end.split(':').map(Number);
+  const minutes = Math.max(0, (endHour * 60 + endMinute) - (startHour * 60 + startMinute) - entry.breakMinutes);
+  return Math.round((minutes / 60) * 100) / 100;
+}
+
+function timesheetCsv(entries: TimesheetEntry[], companyName: string) {
+  const csvCell = (value: string | number) => `"${String(value).replace(/"/g, '""')}"`;
+  return [
+    ['Company', companyName],
+    [],
+    ['Date', 'Job', 'Worker', 'Role', 'Start', 'End', 'Break minutes', 'Hours', 'Notes'],
+    ...entries.map((entry) => [entry.date, entry.job, entry.worker, entry.role, entry.start, entry.end, entry.breakMinutes, timesheetHours(entry), entry.notes]),
+  ].map((row) => row.map(csvCell).join(',')).join('\n');
+}
+
+function SectionRule({ title, icon: Icon, accent = false }: { title: string; icon: typeof Wrench; accent?: boolean }) {
+  return (
+    <div className={`mb-4 mt-7 flex items-center gap-2 border-b-[3px] border-[#332b25] pb-1 first:mt-0 ${accent ? 'text-[#c2410c]' : 'text-[#29231f]'}`}>
+      <Icon size={18} strokeWidth={2.5} />
+      <h2 className="font-display text-[15px] font-bold uppercase tracking-[0.17em]">{title}</h2>
+    </div>
+  );
+}
+
+function Field({
+  label,
+  value,
+  onChange,
+  placeholder,
+  type = 'text',
+  className = '',
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  placeholder?: string;
+  type?: string;
+  className?: string;
+}) {
+  return (
+    <label className={`block ${className}`}>
+      <span className="label-caps">{label}</span>
+      <input
+        data-testid={`input-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
+        className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm font-medium"
+        type={type}
+        value={value}
+        placeholder={placeholder}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </label>
+  );
+}
+
+function TextField({
+  label,
+  value,
+  onChange,
+  placeholder,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  placeholder?: string;
+}) {
+  return (
+    <label className="block">
+      <span className="label-caps">{label}</span>
+      <textarea
+        data-testid={`textarea-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
+        className="planner-input mt-1 w-full resize-none rounded-sm px-2.5 py-2 text-sm leading-relaxed"
+        rows={3}
+        value={value}
+        placeholder={placeholder}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </label>
+  );
+}
+
+function SelectField({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: string[];
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="block">
+      <span className="label-caps">{label}</span>
+      <select
+        data-testid={`select-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
+        className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm font-medium"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        {options.map((option) => <option key={option}>{option}</option>)}
+      </select>
+    </label>
+  );
+}
+
+function CheckItem({
+  id,
+  label,
+  checked,
+  onChange,
+  disabled = false,
+}: {
+  id: string;
+  label: string;
+  checked: boolean;
+  onChange: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      data-testid={`button-readiness-${id}`}
+      type="button"
+      disabled={disabled}
+      onClick={onChange}
+      className={`flex w-full items-start gap-2 rounded-sm p-2 text-left transition-colors hover:bg-[#e8e0d5] disabled:cursor-not-allowed ${checked ? 'opacity-65' : ''}`}
+    >
+      <span className={`mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-sm border ${checked ? 'border-[#c2410c] bg-[#c2410c] text-white' : 'border-[#9d9185] bg-white/70 text-transparent'}`}>
+        <Check size={13} strokeWidth={3} />
+      </span>
+      <span className={`text-sm font-medium ${checked ? 'text-[#786e66] line-through' : 'text-[#332b25]'}`}>{label}</span>
+    </button>
+  );
+}
+
+type OpsTone = 'green' | 'orange' | 'yellow' | 'red' | 'stone';
+
+function OpsSection({ title, icon: Icon, children, accent = false }: { title: string; icon: typeof Wrench; children?: ReactNode; accent?: boolean }) {
+  return (
+    <section className="mb-6">
+      <div className={`mb-3 flex items-center gap-2 border-b-[3px] border-[#332b25] pb-1 ${accent ? 'text-[#c2410c]' : 'text-[#29231f]'}`}>
+        <Icon size={18} strokeWidth={2.5} />
+        <h2 className="font-display text-[15px] font-bold uppercase tracking-[0.17em]">{title}</h2>
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function OpsTable({ headers, rows }: { headers: string[]; rows: ReactNode[][] }) {
+  return (
+    <div className="overflow-x-auto rounded-sm border border-[#d3cbc0] bg-white/65">
+      <table className="w-full min-w-[520px] text-left text-xs">
+        <thead className="bg-[#e7e0d6] font-mono uppercase tracking-wider text-[#786e66]">
+          <tr>{headers.map((header) => <th key={header} className="px-3 py-2 font-bold">{header}</th>)}</tr>
+        </thead>
+        <tbody className="divide-y divide-[#e1d9ce]">
+          {rows.map((row, rowIndex) => <tr key={rowIndex} className="text-[#41372f]">{row.map((cell, cellIndex) => <td key={cellIndex} className="px-3 py-2.5">{cell}</td>)}</tr>)}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function OpsPill({ label, tone = 'stone' }: { label: string; tone?: OpsTone }) {
+  return <span className={`status-pill status-${tone}`}>{label}</span>;
+}
+
+function OpsCards({ items, prefix }: { items: { title: string; meta: string; status?: string; tone?: OpsTone; detail?: string }[]; prefix: string }) {
+  return (
+    <div className="space-y-2">
+      {items.map((item, index) => (
+        <div data-testid={`card-${prefix}-${index}`} key={`${prefix}-${item.title}`} className="workbook-paper rounded-sm p-3">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="font-bold text-[#29231f]">{item.title}</div>
+              <div className="mt-1 font-mono text-xs text-[#786e66]">{item.meta}</div>
+              {item.detail && <div className="mt-2 text-xs leading-relaxed text-[#5d5148]">{item.detail}</div>}
+            </div>
+            {item.status && <OpsPill label={item.status} tone={item.tone} />}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function OpsChecklist({ items, prefix }: { items: { label: string; meta?: string; initial?: boolean }[]; prefix: string }) {
+  const [checked, setChecked] = useState<Record<number, boolean>>(() => Object.fromEntries(items.map((item, index) => [index, !!item.initial])));
+  return (
+    <div className="space-y-1 rounded-sm border border-[#d3cbc0] bg-white/60 p-3">
+      {items.map((item, index) => (
+        <button
+          data-testid={`button-${prefix}-${index}`}
+          type="button"
+          key={item.label}
+          onClick={() => setChecked((current) => ({ ...current, [index]: !current[index] }))}
+          className={`flex w-full items-start gap-2 rounded-sm p-2 text-left transition-colors hover:bg-[#e8e0d5] ${checked[index] ? 'opacity-60' : ''}`}
+        >
+          <span className={`mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-sm border ${checked[index] ? 'border-[#c2410c] bg-[#c2410c] text-white' : 'border-[#9d9185] bg-white/70 text-transparent'}`}><Check size={13} strokeWidth={3} /></span>
+          <span>
+            <span className={`block text-sm font-medium ${checked[index] ? 'text-[#786e66] line-through' : 'text-[#332b25]'}`}>{item.label}</span>
+            {item.meta && <span className="mt-0.5 block font-mono text-[10px] text-[#8a7e73]">{item.meta}</span>}
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function OperationsShell({ eyebrow, title, description, children }: { eyebrow: string; title: string; description: string; children: ReactNode }) {
+  return (
+    <main className="mx-auto max-w-[1600px] p-3 pb-16 md:p-7 md:pb-20">
+      <div className="mb-5 max-w-3xl px-1 md:mb-7 md:px-0">
+        <div className="label-caps text-[#c2410c]">{eyebrow}</div>
+        <h1 className="mt-2 font-display text-4xl font-bold tracking-[-0.05em] text-[#29231f] md:text-6xl">{title}</h1>
+        <p className="mt-3 text-base text-[#786e66]">{description}</p>
+      </div>
+      <div className="grid items-start gap-5 xl:grid-cols-2">{children}</div>
+    </main>
+  );
+}
+
+function OperationsPanel({ panel }: { panel: PanelId }) {
+  if (panel === 'morning') {
+    return (
+      <OperationsShell eyebrow="Thursday · field dispatch" title="Morning Start" description="A tight handoff before crews leave the yard.">
+        <div className="workbook-page workbook-grid !overflow-visible rounded-md">
+          <OpsSection title="Daily Site Schedule" icon={CalendarDays} accent />
+          <OpsTable headers={['Time', 'Event', 'Site · Crew']} rows={[
+            ['06:30 AM', <strong key="yard">Yard Open / Loading</strong>, 'Northline yard · Ops team'],
+            ['07:15 AM', <strong key="frame">Framing start</strong>, '1024 Riverside · Martinez crew'],
+            ['08:00 AM', <strong key="demo">Demo kickoff</strong>, 'Oak Street retail · Demo team B'],
+            ['09:30 AM', <strong key="walk">Architect walk</strong>, 'Westend loft · PM Davis'],
+            ['12:00 PM', <strong key="pour">Concrete pour</strong>, 'Riverside · Apex sub'],
+          ]} />
+          <OpsSection title="Weather & Impact" icon={CloudSun} />
+          <div className="rounded-sm border border-[#c9d8e5] bg-[#edf5fa] p-4">
+            <div className="flex items-center justify-between gap-4">
+              <div><div className="font-display text-2xl font-bold text-[#29231f]">62°F</div><div className="label-caps text-[#2d6a9a]">Morning showers</div></div>
+              <CloudRain className="text-[#2563a8]" size={36} />
+              <div className="text-right font-mono text-xs text-[#5e7180]"><span className="flex items-center justify-end gap-1"><Wind size={12} />12 mph NW</span><span className="mt-1 flex items-center justify-end gap-1"><Thermometer size={12} />High 74°F</span></div>
+            </div>
+            <div className="mt-3 flex items-start gap-2 border-l-4 border-[#b9382e] bg-[#fff5f2] p-2 text-xs leading-relaxed text-[#7e2521]"><AlertTriangle className="mt-0.5 shrink-0" size={16} />Concrete pour at Riverside may be delayed if rain continues past 10 AM. Tarp materials on site.</div>
+          </div>
+          <OpsSection title="Crew & Sub Confirmation" icon={UserCheck} />
+          <div className="grid gap-3 sm:grid-cols-2">
+            <OpsChecklist prefix="morning-internal" items={[
+              { label: 'Martinez framing (4)', meta: 'Riverside · 7:00 AM', initial: true },
+              { label: 'Demo team B (3)', meta: 'Oak Street · 7:30 AM', initial: true },
+              { label: 'Finishing crew (2)', meta: 'Westend · 8:00 AM' },
+            ]} />
+            <OpsChecklist prefix="morning-subs" items={[
+              { label: 'Apex Concrete', meta: 'Riverside pour' },
+              { label: 'Valley Electric', meta: 'Oak Street rough-in', initial: true },
+              { label: 'City Inspector', meta: 'Westend final' },
+            ]} />
+          </div>
+        </div>
+        <div className="workbook-page workbook-grid !overflow-visible rounded-md">
+          <OpsSection title="Material Delivery Schedule" icon={Truck} accent />
+          <OpsCards prefix="morning-delivery" items={[
+            { title: 'ProBuild Supply', meta: '07:00–09:00 · Lumber package, Tyvek · Riverside', status: 'Arrived', tone: 'green' },
+            { title: 'City Stone', meta: '09:00–11:00 · 12 yards 3/4" gravel · Riverside', status: 'En route', tone: 'orange' },
+            { title: 'Sherwin Williams', meta: '13:00–15:00 · Exterior primer · Oak Street', status: 'Pending', tone: 'stone' },
+          ]} />
+          <OpsSection title="Safety Briefing (Toolbox Talk)" icon={ShieldCheck} />
+          <div className="workbook-paper p-3 text-sm text-[#5d5148]">
+            <div className="flex items-start justify-between gap-3">
+              <div><strong>Topic: Fall Protection & Wet Surfaces</strong><div className="mt-1 font-mono text-[10px] text-[#8a7e73]">Leader: Foreperson Davis · Date: Today</div></div>
+              <OpsChecklist prefix="morning-briefing" items={[{ label: 'Completed' }]} />
+            </div>
+            <p className="mt-3 border-l-2 border-[#b9afa2] pl-3 text-xs italic leading-relaxed">“Review 3-point contact on ladders. With morning rain, mud tracking onto scaffolding is a major slip hazard. Ensure all scaffolding is brushed off before climbing.”</p>
+          </div>
+          <OpsChecklist prefix="morning-safety" items={[
+            { label: 'Rain gear and tarps loaded' },
+          ]} />
+          <OpsSection title="Permits & Inspections" icon={FileText} />
+          <div className="rounded-sm border border-[#e4c98b] bg-[#fff8e7] p-3">
+            <div className="flex items-start justify-between gap-3">
+              <div><div className="font-bold text-[#6f4d0b]">Rough Plumbing Inspection</div><div className="mt-1 font-mono text-xs text-[#94640d]">1024 Riverside (Phase 2) · Insp. Smith</div></div>
+              <OpsPill label="10:00 AM" tone="yellow" />
+            </div>
+            <div className="mt-3 bg-white/75 p-2">
+              <OpsChecklist prefix="morning-permit" items={[
+                { label: 'Verify pressure test holds at 60 psi' },
+                { label: 'Ensure all nail plates are installed', initial: true },
+                { label: 'Have stamped plans on site', initial: true },
+              ]} />
+            </div>
+          </div>
+        </div>
+      </OperationsShell>
+    );
+  }
+
+  if (panel === 'site') {
+    return (
+      <OperationsShell eyebrow="Active work · 4 crews" title="Job Site" description="Keep the day visible from the truck cab to closeout.">
+        <div className="workbook-page workbook-grid !overflow-visible rounded-md">
+          <OpsSection title="Active Projects" icon={BriefcaseBusiness} accent />
+          <OpsCards prefix="site-project" items={[
+            { title: '1024 Riverside (Phase 2)', meta: 'P-102 · Framing & rough-in', status: 'On track', tone: 'green' },
+            { title: 'Oak Street Retail', meta: 'P-105 · Demolition', status: 'At risk', tone: 'yellow' },
+            { title: 'Westend Loft', meta: 'P-098 · Finishing', status: 'Delayed', tone: 'red' },
+          ]} />
+          <OpsSection title="Daily Progress Log" icon={Activity} />
+          <OpsCards prefix="site-progress" items={[
+            { title: 'Riverside', meta: 'Completed: east wall framing · Plumbing rough-in 80%', status: 'In progress', tone: 'orange', detail: 'Roof trusses setting. Concrete pour delayed by weather.' },
+            { title: 'Oak Street', meta: 'Completed: interior drywall stripped', status: 'In progress', tone: 'green', detail: 'HVAC duct removal underway. No active delays.' },
+          ]} />
+        </div>
+        <div className="workbook-page workbook-grid !overflow-visible rounded-md">
+          <OpsSection title="Crew Attendance & Hours" icon={UserCheck} accent />
+          <OpsTable headers={['Name / Trade', 'Site', 'In', 'Out', 'Hrs']} rows={[
+            ['J. Martinez (Framer)', 'Riverside', <span className="text-[#236b4a]" key="in1">06:45</span>, '15:30', <strong key="hrs1">8.25</strong>],
+            ['T. Vance (Framer)', 'Riverside', <span className="text-[#236b4a]" key="in2">06:50</span>, '15:30', <strong key="hrs2">8.15</strong>],
+            ['K. Lee (Laborer)', 'Oak Street', <span className="text-[#236b4a]" key="in3">07:30</span>, '—', '—'],
+            ['M. Davis (PM)', 'Multiple', <span className="text-[#236b4a]" key="in4">08:00</span>, '—', '—'],
+          ]} />
+          <OpsSection title="Site Safety Checklist" icon={ShieldCheck} />
+          <OpsChecklist prefix="site-safety" items={[
+            { label: 'PPE compliance verified', initial: true },
+            { label: 'Fall protection rigged above 6 ft' },
+            { label: 'Trenching above 4 ft shored or sloped' },
+            { label: 'Temporary power grounded / GFI', initial: true },
+            { label: 'Fire extinguishers placed', initial: true },
+            { label: 'First aid kit visible and restocked', initial: true },
+          ]} />
+          <OpsSection title="Equipment Status" icon={Wrench} />
+          <OpsCards prefix="site-equipment" items={[
+            { title: 'Skid Steer (Bobcat T66)', meta: 'Oak Street · Needs grease today', status: 'Active', tone: 'green' },
+            { title: 'Scissor Lift (19 ft)', meta: 'Riverside · Battery at 40%', status: 'Active', tone: 'green' },
+            { title: 'Generator (Honda 7000)', meta: 'Westend · Oil change overdue', status: 'Maintenance flag', tone: 'yellow' },
+            { title: 'Mini Excavator', meta: 'Yard · Hydraulic leak on boom', status: 'Down', tone: 'red' },
+          ]} />
+        </div>
+      </OperationsShell>
+    );
+  }
+
+  if (panel === 'materials') {
+    return (
+      <OperationsShell eyebrow="Procurement · Thursday" title="Materials" description="Deliveries, back-orders, and the short list that keeps jobs moving.">
+        <div className="workbook-page workbook-grid !overflow-visible rounded-md">
+          <OpsSection title="Inventory Tracker · Critical Items" icon={BriefcaseBusiness} accent />
+          <OpsTable headers={['Item', 'On site', 'Needed', 'Status']} rows={[
+            ['2x4x10 SPF Premium', '45', '120', <OpsPill key="low" label="Low" tone="yellow" />],
+            ['3/4" Advantech Subfloor', '60', '60', <OpsPill key="good1" label="Good" tone="green" />],
+            ['Tyvek Homewrap (9\')', '0', '2', <OpsPill key="out" label="Out" tone="red" />],
+            ['Simpson H2.5A Ties', '350', '300', <OpsPill key="good2" label="Good" tone="green" />],
+          ]} />
+          <OpsSection title="Delivery Schedule" icon={Truck} />
+          <OpsCards prefix="materials-delivery" items={[
+            { title: 'ProBuild Supply', meta: 'Lumber package, Tyvek · Mike (555) 012-9932', status: 'Morning window', tone: 'orange' },
+            { title: 'City Stone', meta: '12 yards 3/4" gravel · Dispatch (555) 883-8832', status: '10:30 confirmed', tone: 'green' },
+            { title: 'Sherwin Williams', meta: 'Exterior primer, 10 gallons · Store (555) 911-1111', status: 'Afternoon', tone: 'stone' },
+          ]} />
+          <OpsSection title="Back-order Alerts" icon={AlertCircle} />
+          <div className="rounded-sm border border-[#e6b9b4] bg-[#fdf0ee] p-4"><div className="flex gap-3"><AlertCircle className="shrink-0 text-[#a32e29]" size={20} /><div><strong className="text-[#7e2521]">Custom Marvin Windows · Oak Street</strong><p className="mt-1 text-sm text-[#a32e29]">New ETA Oct 14 — drywall and exterior siding are held up.</p></div></div></div>
+        </div>
+        <div className="workbook-page workbook-grid !overflow-visible rounded-md">
+          <OpsSection title="Purchase Order Log" icon={FileText} accent />
+          <OpsTable headers={['PO#', 'Supplier', 'Amount', 'Status']} rows={[
+            ['14092', 'ProBuild Supply', '$4,250', <OpsPill key="filled" label="Filled" tone="green" />],
+            ['14093', 'City Stone', '$840', <OpsPill key="partial" label="Partial" tone="yellow" />],
+            ['14094', 'Sherwin Williams', '$325', <OpsPill key="sent" label="Sent" tone="orange" />],
+            ['14095', 'Ferguson Plumbing', '$1,890', <OpsPill key="draft" label="Draft" tone="stone" />],
+          ]} />
+          <OpsSection title="Waste / Damage Log" icon={TrendingDown} />
+          <OpsCards prefix="materials-waste" items={[
+            { title: '3x sheets 1/2" drywall', meta: 'Riverside · Water damage overnight', status: 'Replace', tone: 'red' },
+            { title: '1x custom cabinet door', meta: 'Westend · Scratched in transit', status: 'RMA requested', tone: 'yellow' },
+          ]} />
+          <OpsSection title="Supplier Contacts" icon={Phone} />
+          <div className="grid gap-2 sm:grid-cols-2">
+            {[
+              ['ProBuild Supply', 'Mike T. · (555) 012-9932', 'Lumber / hardware'],
+              ['Ferguson', 'Sarah J. · (555) 882-1190', 'Plumbing fixtures'],
+              ['CED Electric', 'Dave · (555) 441-0021', 'Electrical'],
+              ['City Stone', 'Dispatch · (555) 773-8832', 'Aggregates / concrete'],
+            ].map(([name, contact, specialty]) => <div key={name} className="rounded-sm border border-[#ddd5ca] bg-white/55 p-3"><div className="font-bold text-[#c2410c]">{name}</div><div className="label-caps mt-1">{specialty}</div><div className="mt-2 font-mono text-xs text-[#5d5148]">{contact}</div></div>)}
+          </div>
+        </div>
+      </OperationsShell>
+    );
+  }
+
+  if (panel === 'financials') {
+    return (
+      <OperationsShell eyebrow="Q4 pulse · live workbook" title="Financials" description="A quick read on costs, receivables, and the work waiting for a yes.">
+        <div className="workbook-page workbook-grid !overflow-visible rounded-md">
+          <OpsSection title="Job Cost Tracker" icon={TrendingUp} accent />
+          <OpsTable headers={['Job', 'Labor · act / bud', 'Materials · act / bud', 'Margin']} rows={[
+            ['Riverside', '$12k / $15k', '$22k / $25k', <span className="font-bold text-[#236b4a]" key="m1">+15%</span>],
+            ['Oak Street', '$8k / $7.5k', '$4k / $5k', <span className="font-bold text-[#94640d]" key="m2">-2%</span>],
+            ['Westend', '$45k / $40k', '$38k / $35k', <span className="font-bold text-[#a32e29]" key="m3">-12%</span>],
+          ]} />
+          <OpsSection title="Daily Expense Log · Field Purchases" icon={DollarSign} />
+          <OpsTable headers={['Date', 'Description', 'Amount', 'Job']} rows={[
+            ['10/12', 'Home Depot · Fasteners', '$145.20', 'Riverside'],
+            ['10/12', 'Gas · Truck 2', '$85.00', 'Overhead'],
+            ['10/11', 'Crew lunches · Pour', '$64.50', 'Riverside'],
+          ]} />
+          <OpsSection title="Change Orders" icon={FileSpreadsheet} />
+          <OpsCards prefix="financial-change-order" items={[
+            { title: 'CO-04 · Westend Loft', meta: 'Upgrade to Level 5 drywall finish · +$3,200', status: 'Approved', tone: 'green' },
+            { title: 'CO-05 · Westend Loft', meta: 'Additional recessed lighting · +$850', status: 'Pending', tone: 'yellow' },
+            { title: 'CO-02 · Oak Street', meta: 'Hidden water damage in subfloor · +$1,450', status: 'Draft', tone: 'stone' },
+          ]} />
+        </div>
+        <div className="workbook-page workbook-grid !overflow-visible rounded-md">
+          <OpsSection title="Invoices & Receivables" icon={DollarSign} accent />
+          <OpsTable headers={['Invoice', 'Client / Job', 'Amount', 'Due']} rows={[
+            ['INV-1042', 'Riverside Phase 1', '$45,000', <span className="text-[#236b4a]" key="paid">Paid</span>],
+            ['INV-1043', 'Oak Street', '$15,200', <span className="text-[#94640d]" key="pending">10/15</span>],
+            ['INV-1040', 'Smith Residence', '$8,500', <span className="font-bold text-[#a32e29]" key="overdue">Overdue</span>],
+          ]} />
+          <div className="mb-6 flex gap-3 rounded-sm border border-[#e6b9b4] bg-[#fdf0ee] p-3 text-sm text-[#7e2521]"><Phone className="shrink-0" size={18} /><span><strong>Follow-up required:</strong> Call Smith regarding INV-1040, 14 days past due.</span></div>
+          <OpsSection title="Payroll Prep Checklist" icon={UserCheck} />
+          <OpsChecklist prefix="financial-payroll" items={[
+            { label: 'Verify Foreman Martinez timesheets', meta: '4 workers · Riverside' },
+            { label: 'Collect Demo Team B hours', meta: 'Oak Street · waiting on lead' },
+            { label: 'Approve PM Davis mileage log', initial: true },
+            { label: 'Submit payroll to office' },
+          ]} />
+          <OpsSection title="Retainage Tracker" icon={BriefcaseBusiness} />
+          <OpsCards prefix="financial-retainage" items={[
+            { title: 'Westend Loft · 10%', meta: 'Contract $110,000 · Held to substantial completion', status: '$11,000', tone: 'orange' },
+            { title: 'Riverside Phase 1 · 5%', meta: 'Contract $240,000 · Release request sent', status: '$12,000', tone: 'green' },
+          ]} />
+        </div>
+      </OperationsShell>
+    );
+  }
+
+  if (panel === 'compliance') {
+    return (
+      <OperationsShell eyebrow="Licenses · permits · safety" title="Compliance" description="Nothing gets missed when it is written down.">
+        <div className="workbook-page workbook-grid !overflow-visible rounded-md">
+          <OpsSection title="Active Permits" icon={FileText} accent />
+          <OpsCards prefix="compliance-permit" items={[
+            { title: 'BLD-23-4019 · Riverside Phase 2', meta: 'Commercial build · Expires 12/31/2023', status: 'Active', tone: 'green' },
+            { title: 'PLM-23-1102 · Riverside Phase 2', meta: 'Rough plumbing · Expires 11/15/2023', status: 'Inspection pending', tone: 'orange' },
+            { title: 'DEM-23-094 · Oak Street', meta: 'Demolition · Expires 10/30/2023', status: 'Expiring soon', tone: 'yellow' },
+          ]} />
+          <OpsSection title="OSHA / Safety Log" icon={ShieldCheck} />
+          <OpsTable headers={['Date', 'Incident type', 'Site', 'Action']} rows={[
+            ['09/28', 'Minor laceration · first aid', 'Westend', <span className="text-[#236b4a]" key="logged">Logged</span>],
+            ['10/02', 'Near miss · dropped tool', 'Riverside', <span className="text-[#236b4a]" key="reviewed">Reviewed</span>],
+          ]} />
+          <OpsSection title="License & Insurance Renewals" icon={BriefcaseBusiness} />
+          <OpsCards prefix="compliance-renewal" items={[
+            { title: 'General Liability · $2M', meta: 'Builders Mutual', status: '145 days', tone: 'green' },
+            { title: 'State GC License · Class B', meta: 'Renewal required', status: '45 days', tone: 'yellow' },
+          ]} />
+        </div>
+        <div className="workbook-page workbook-grid !overflow-visible rounded-md">
+          <OpsSection title="Subcontractor Schedule" icon={CalendarDays} accent />
+          <OpsCards prefix="compliance-sub" items={[
+            { title: 'Apex Concrete', meta: 'Foundation · Riverside · Oct 12–14', status: 'On site', tone: 'green' },
+            { title: 'Valley Electric', meta: 'Rough-in · Oak Street · Oct 15–18', status: 'Scheduled', tone: 'stone' },
+            { title: 'Precision HVAC', meta: 'Ductwork · Westend · Oct 10–12', status: 'Delayed', tone: 'red' },
+          ]} />
+          <OpsSection title="Subcontractor Contracts & Insurance" icon={FileSpreadsheet} />
+          <OpsTable headers={['Subcontractor', 'Contract', 'W9', 'COI']} rows={[
+            ['Apex Concrete', <CheckCircle2 className="text-[#236b4a]" key="a1" />, <CheckCircle2 className="text-[#236b4a]" key="a2" />, <CheckCircle2 className="text-[#236b4a]" key="a3" />],
+            ['Valley Electric', <CheckCircle2 className="text-[#236b4a]" key="v1" />, <CheckCircle2 className="text-[#236b4a]" key="v2" />, <CheckCircle2 className="text-[#236b4a]" key="v3" />],
+            ['Precision HVAC', <CheckCircle2 className="text-[#236b4a]" key="p1" />, <XCircle className="text-[#a32e29]" key="p2" />, <CheckCircle2 className="text-[#236b4a]" key="p3" />],
+            ['Martinez Framing', <XCircle className="text-[#a32e29]" key="m1" />, <CheckCircle2 className="text-[#236b4a]" key="m2" />, <XCircle className="text-[#a32e29]" key="m3" />],
+          ]} />
+          <div className="mb-6 border border-[#e6b9b4] bg-[#fdf0ee] p-2 text-xs text-[#7e2521]"><strong>ACTION:</strong> Martinez Framing needs an updated COI before the next payment.</div>
+          <OpsSection title="Lien Waiver Collection" icon={ShieldCheck} />
+          <OpsChecklist prefix="compliance-lien" items={[
+            { label: 'Apex Concrete · Riverside foundation', meta: 'Conditional progress · $18,500', initial: true },
+            { label: 'Valley Electric · Oak Street rough', meta: 'Unconditional progress · $4,200' },
+            { label: 'Elite Finishers · Westend', meta: 'Final unconditional · $12,000' },
+          ]} />
+        </div>
+      </OperationsShell>
+    );
+  }
+
+  return (
+    <OperationsShell eyebrow="Client care · closeout" title="Clients & EOD" description="Keep communication, decisions, punch work, and tomorrow's handoff in one place.">
+      <div className="workbook-page workbook-grid !overflow-visible rounded-md">
+        <OpsSection title="Client Communications" icon={Phone} accent />
+        <OpsCards prefix="clients-communication" items={[
+          { title: 'Sarah Jenkins · Westend Loft', meta: 'Last contact: Yesterday, 4:30 PM · Email', status: 'Awaiting reply', tone: 'yellow', detail: 'Updated timeline sent for custom window delay. Waiting on flooring color alternative.' },
+          { title: 'Mark Thompson · Oak Street', meta: 'Last contact: Today, 9:15 AM · Phone', status: 'Resolved', tone: 'green', detail: 'CO-02 subfloor repair verbally approved; waiting on DocuSign signature.' },
+        ]} />
+        <OpsSection title="Pending Decisions / RFI" icon={AlertCircle} />
+        <OpsCards prefix="clients-rfi" items={[
+          { title: 'Tile Selection · Master Bath', meta: 'Client approval needed before Friday', status: 'Action', tone: 'red', detail: 'Confirm herringbone pattern upcharge to keep schedule.' },
+          { title: 'RFI #12 · Structural Header', meta: 'Sent to Architect Davis', status: 'Open', tone: 'orange', detail: 'Beam sizing needs confirmation after revised load calculation.' },
+        ]} />
+        <OpsSection title="Punch List Tracker" icon={ClipboardCheck} />
+        <OpsChecklist prefix="clients-punch" items={[
+          { label: 'Touch up paint on north fascia board', meta: 'Smith Garage Addition · Final', initial: true },
+          { label: 'Adjust man-door strike plate' },
+          { label: 'Remove temporary power pole and backfill' },
+        ]} />
+      </div>
+      <div className="workbook-page workbook-grid !overflow-visible rounded-md">
+        <OpsSection title="End of Day Closeout" icon={CheckCircle2} accent />
+        <h3 className="mb-2 font-bold uppercase tracking-wider text-[#51463e]">Site Security & Safety</h3>
+        <OpsChecklist prefix="clients-security" items={[
+          { label: 'Tools and small equipment locked in job boxes' },
+          { label: 'Heavy equipment secured and keys pulled' },
+          { label: 'Temporary fencing closed and chained' },
+          { label: 'Hazard areas barricaded or covered' },
+        ]} />
+        <h3 className="mb-2 mt-5 font-bold uppercase tracking-wider text-[#51463e]">Admin & Reporting</h3>
+        <OpsChecklist prefix="clients-admin" items={[
+          { label: 'Daily logs completed in software' },
+          { label: 'Progress photos uploaded for active sites' },
+          { label: 'Crew timesheets reviewed' },
+          { label: "Tomorrow's deliveries confirmed" },
+        ]} />
+        <OpsSection title="Incidents / Delays / Notes" icon={FileText} />
+        <textarea data-testid="textarea-eod-notes" rows={5} className="planner-input w-full resize-none rounded-sm px-3 py-3 text-sm" placeholder="Log any issues that occurred today..." />
+        <button data-testid="button-day-complete" type="button" className="action-primary mt-5 w-full py-3"><CheckCircle2 size={18} /> Day complete</button>
+      </div>
+    </OperationsShell>
+  );
+}
+
+function TimesheetsPanel({
+  entries,
+  setEntries,
+  jobs,
+  companyName,
+  logoSrc,
+  onPrint,
+  onDownload,
+}: {
+  entries: TimesheetEntry[];
+  setEntries: Dispatch<SetStateAction<TimesheetEntry[]>>;
+  jobs: string[];
+  companyName: string;
+  logoSrc?: string;
+  onPrint: () => void;
+  onDownload: () => void;
+}) {
+  const jobOptions = jobs.length ? jobs : ['Unassigned'];
+  const [form, setForm] = useState({
+    date: new Date().toISOString().slice(0, 10),
+    job: jobOptions[0],
+    worker: '',
+    role: 'Crew member',
+    start: '07:00',
+    end: '15:30',
+    breakMinutes: 30,
+    notes: '',
+  });
+  const updateForm = (key: keyof typeof form, value: string | number) => setForm((current) => ({ ...current, [key]: value }));
+  const addEntry = () => {
+    if (!form.worker.trim()) return;
+    const entry: TimesheetEntry = { ...form, id: `time-${Date.now()}` };
+    setEntries((current) => [entry, ...current]);
+    setForm((current) => ({ ...current, worker: '', notes: '' }));
+  };
+  const totalHours = entries.reduce((sum, entry) => sum + timesheetHours(entry), 0);
+  const hoursByJob = jobOptions.map((job) => ({ job, hours: entries.filter((entry) => entry.job === job).reduce((sum, entry) => sum + timesheetHours(entry), 0) })).filter((item) => item.hours > 0);
+
+  return (
+    <main className="print-timesheets mx-auto max-w-[1600px] p-3 pb-16 md:p-7 md:pb-20">
+      <div className="mb-5 flex flex-col justify-between gap-4 px-1 md:mb-7 md:flex-row md:items-end md:px-0">
+        <div className="flex items-start gap-3">{logoSrc && <img src={logoSrc} alt={`${companyName} logo`} className="mt-1 max-h-16 w-16 object-contain" />}<div><div className="label-caps text-[#c2410c]">Labor · field records</div><h1 className="mt-2 font-display text-4xl font-bold tracking-[-0.05em] text-[#29231f] md:text-6xl">Timesheets</h1><p className="mt-3 text-base text-[#786e66]">Capture crew hours by job, keep breaks visible, and download a clean payroll file.</p></div></div>
+        <div className="flex gap-2 print-hide"><button data-testid="button-print-timesheets" type="button" onClick={onPrint} className="action-secondary"><Printer size={15} /> Print timesheets</button><button data-testid="button-download-timesheets" type="button" onClick={onDownload} className="action-primary"><Download size={15} /> Download CSV</button></div>
+      </div>
+      <div className="mb-5 grid gap-3 sm:grid-cols-3">
+        <div className="workbook-paper rounded-sm p-4"><div className="label-caps">Total hours</div><div data-testid="text-timesheet-total-hours" className="mt-1 font-display text-3xl font-bold">{totalHours.toFixed(2)}</div></div>
+        <div className="workbook-paper rounded-sm p-4"><div className="label-caps">Entries</div><div className="mt-1 font-display text-3xl font-bold">{entries.length}</div></div>
+        <div className="workbook-paper rounded-sm p-4"><div className="label-caps">Company</div><div className="mt-2 truncate font-display text-lg font-bold">{companyName}</div></div>
+      </div>
+      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="workbook-page workbook-grid !overflow-visible rounded-md">
+          <div className="mb-4 flex items-center gap-2 border-b-[3px] border-[#332b25] pb-1 text-[#c2410c]"><Clock3 size={18} strokeWidth={2.5} /><h2 className="font-display text-[15px] font-bold uppercase tracking-[0.17em]">Hours ledger</h2></div>
+          <div className="overflow-x-auto rounded-sm border border-[#d3cbc0] bg-white/65">
+            <table className="w-full min-w-[760px] text-left text-xs">
+              <thead className="bg-[#e7e0d6] font-mono uppercase tracking-wider text-[#786e66]"><tr><th className="px-3 py-2">Date</th><th className="px-3 py-2">Job</th><th className="px-3 py-2">Worker / role</th><th className="px-3 py-2">Start</th><th className="px-3 py-2">End</th><th className="px-3 py-2">Break</th><th className="px-3 py-2 text-right">Hours</th><th className="px-3 py-2 print-hide"></th></tr></thead>
+              <tbody className="divide-y divide-[#e1d9ce]">
+                {entries.map((entry) => <tr data-testid={`row-timesheet-${entry.id}`} key={entry.id} className="text-[#41372f]"><td className="px-3 py-2.5 whitespace-nowrap">{entry.date}</td><td className="max-w-[180px] px-3 py-2.5 font-medium">{entry.job}</td><td className="px-3 py-2.5"><strong>{entry.worker}</strong><span className="block font-mono text-[10px] text-[#8a7e73]">{entry.role}</span></td><td className="px-3 py-2.5 font-mono">{entry.start}</td><td className="px-3 py-2.5 font-mono">{entry.end}</td><td className="px-3 py-2.5 font-mono">{entry.breakMinutes}m</td><td className="px-3 py-2.5 text-right font-mono font-bold">{timesheetHours(entry).toFixed(2)}</td><td className="px-3 py-2.5 text-right print-hide"><button data-testid={`button-delete-timesheet-${entry.id}`} type="button" onClick={() => setEntries((current) => current.filter((item) => item.id !== entry.id))} className="text-[#a39990] hover:text-[#b42318]"><X size={15} /></button></td></tr>)}
+                {entries.length === 0 && <tr><td colSpan={8} className="px-3 py-8 text-center text-sm text-[#786e66]">No hours logged yet. Add the first crew entry beside this ledger.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+          <div className="mt-5 border-t border-[#d3cbc0] pt-4"><div className="label-caps mb-2">Hours by job</div><div className="grid gap-2 sm:grid-cols-2">{hoursByJob.map((item) => <div key={item.job} className="flex justify-between rounded-sm border border-[#ddd5ca] bg-white/50 px-3 py-2 text-sm"><span className="truncate pr-3">{item.job}</span><strong className="font-mono">{item.hours.toFixed(2)} hrs</strong></div>)}{hoursByJob.length === 0 && <span className="text-sm text-[#786e66]">Job totals appear as entries are added.</span>}</div></div>
+        </div>
+        <div className="workbook-page workbook-grid !overflow-visible rounded-md print-hide">
+          <div className="mb-4 flex items-center gap-2 border-b-[3px] border-[#332b25] pb-1 text-[#c2410c]"><Plus size={18} strokeWidth={2.5} /><h2 className="font-display text-[15px] font-bold uppercase tracking-[0.17em]">Add time</h2></div>
+          <div className="space-y-3">
+            <label className="block"><span className="label-caps">Date</span><input data-testid="input-timesheet-date" type="date" value={form.date} onChange={(event) => updateForm('date', event.target.value)} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" /></label>
+            <label className="block"><span className="label-caps">Job</span><select data-testid="select-timesheet-job" value={form.job} onChange={(event) => updateForm('job', event.target.value)} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm">{jobOptions.map((job) => <option key={job}>{job}</option>)}</select></label>
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-1"><label className="block"><span className="label-caps">Worker</span><input data-testid="input-timesheet-worker" value={form.worker} onChange={(event) => updateForm('worker', event.target.value)} placeholder="Crew member name" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" /></label><label className="block"><span className="label-caps">Role / trade</span><input data-testid="input-timesheet-role" value={form.role} onChange={(event) => updateForm('role', event.target.value)} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" /></label></div>
+            <div className="grid grid-cols-2 gap-3"><label className="block"><span className="label-caps">Start</span><input data-testid="input-timesheet-start" type="time" value={form.start} onChange={(event) => updateForm('start', event.target.value)} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" /></label><label className="block"><span className="label-caps">End</span><input data-testid="input-timesheet-end" type="time" value={form.end} onChange={(event) => updateForm('end', event.target.value)} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" /></label></div>
+            <label className="block"><span className="label-caps">Unpaid break · minutes</span><input data-testid="input-timesheet-break" type="number" min="0" step="15" value={form.breakMinutes} onChange={(event) => updateForm('breakMinutes', Number(event.target.value))} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" /></label>
+            <label className="block"><span className="label-caps">Notes</span><textarea data-testid="textarea-timesheet-notes" rows={3} value={form.notes} onChange={(event) => updateForm('notes', event.target.value)} placeholder="Work completed, travel, or exceptions..." className="planner-input mt-1 w-full resize-none rounded-sm px-2.5 py-2 text-sm" /></label>
+            <button data-testid="button-add-timesheet" type="button" onClick={addEntry} className="action-primary w-full"><Plus size={16} /> Add entry</button>
+            {!form.worker.trim() && <p className="font-mono text-[10px] uppercase tracking-wider text-[#a32e29]">Worker name is required.</p>}
+          </div>
+        </div>
+      </div>
+    </main>
+  );
+}
+
+function BidBuilder({
+  draft,
+  setDraft,
+  selectedCategory,
+  setSelectedCategory,
+}: {
+  draft: BidDraft;
+  setDraft: Dispatch<SetStateAction<BidDraft>>;
+  selectedCategory: BidCategory;
+  setSelectedCategory: Dispatch<SetStateAction<BidCategory>>;
+}) {
+  const update = <K extends keyof BidDraft>(key: K, value: BidDraft[K]) =>
+    setDraft((current) => current.status === 'approved' ? current : ({ ...current, [key]: value, updatedAt: new Date().toISOString() }));
+  const addService = (service: { service: string; unit: string; rate: number }) =>
+    setDraft((current) => current.status === 'approved' ? current : ({
+      ...current,
+      updatedAt: new Date().toISOString(),
+      lines: [...current.lines, { id: `line-${Date.now()}-${current.lines.length}`, category: selectedCategory, ...service, qty: 1 }],
+    }));
+  const patchLine = (id: string, key: 'qty' | 'rate', value: number) =>
+    setDraft((current) => current.status === 'approved' ? current : ({
+      ...current,
+      updatedAt: new Date().toISOString(),
+      lines: current.lines.map((line) => line.id === id ? { ...line, [key]: Math.max(0, Number.isFinite(value) ? value : 0) } : line),
+    }));
+  const removeLine = (id: string) =>
+    setDraft((current) => current.status === 'approved' ? current : ({ ...current, updatedAt: new Date().toISOString(), lines: current.lines.filter((line) => line.id !== id) }));
+
+  return (
+    <div className="workbook-page workbook-grid rounded-l-md">
+      <div className="absolute right-7 top-5 hidden font-mono text-[10px] font-bold tracking-[0.2em] text-[#a39990] md:block">PAGE 13</div>
+      <fieldset disabled={draft.status === 'approved'} className="min-w-0 max-w-2xl border-0 p-0 disabled:cursor-not-allowed">
+        <SectionRule title="Bid Generator" icon={Calculator} accent />
+        <div className="mb-5 flex items-start justify-between gap-4">
+          <div>
+            <h1 className="font-display text-2xl font-bold tracking-[-0.04em] text-[#29231f]">Build a field-ready estimate</h1>
+            <p className="mt-1 text-sm text-[#786e66]">Pull property context, scope, crew and pricing into one client-ready bid.</p>
+          </div>
+           <span className={`status-pill ${bidStatusTone(draft.status)}`}>{bidStatusLabel(draft.status)}</span>
+        </div>
+        {draft.status === 'approved' && <p className="mb-4 rounded-sm border border-[#a9cfba] bg-[#edf8f0] px-3 py-2 text-xs font-medium text-[#236b4a]">This approved estimate is locked to protect the accepted price. Create a new estimate if the scope or pricing needs to change.</p>}
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Job / estimate name" value={draft.jobName} onChange={(value) => update('jobName', value)} placeholder="Maple Avenue refresh" />
+          <Field label="Client / property owner" value={draft.client} onChange={(value) => update('client', value)} placeholder="Name or company" />
+          <Field label="Service address" value={draft.address} onChange={(value) => update('address', value)} placeholder="Street, city, ZIP" />
+          <Field label="Best contact" value={draft.contact} onChange={(value) => update('contact', value)} placeholder="Phone or email" />
+          <Field label="Target start" type="date" value={draft.startDate} onChange={(value) => update('startDate', value)} />
+          <SelectField label="Property type" value={draft.siteType} onChange={(value) => update('siteType', value)} options={['Single-family home', 'Rental / turnover', 'HOA / common area', 'Small commercial', 'Municipal / public space']} />
+        </div>
+
+        <SectionRule title="Scope & Site Conditions" icon={ClipboardCheck} />
+        <div className="grid gap-3 sm:grid-cols-2">
+          <TextField label="Customer request / scope of work" value={draft.scope} onChange={(value) => update('scope', value)} placeholder="Describe the outcome, rooms or areas, finish level, and expectations…" />
+          <TextField label="Access / site conditions" value={draft.siteNotes} onChange={(value) => update('siteNotes', value)} placeholder="Gate code, pets, slope, irrigation, parking, disposal…" />
+        </div>
+        <div className="mt-3 rounded-sm border border-[#d3cbc0] bg-[#e9e3d9]/70 p-3">
+          <SelectField label="Crew plan" value={draft.crew} onChange={(value) => update('crew', value)} options={['1 tech · 1 day', '2 techs · 1 day', '2 techs · 2 days', 'Landscape crew · 3 days', 'Subcontractor allowance']} />
+          <p className="mt-2 flex items-center gap-2 font-mono text-[10px] uppercase tracking-wide text-[#8a7e73]"><Users size={13} /> Adjust quantities after the site walk.</p>
+        </div>
+
+        <SectionRule title="Service Library" icon={Wrench} />
+        <div className="mb-3 flex flex-wrap gap-2">
+          {(Object.keys(LIBRARY) as BidCategory[]).map((category) => (
+            <button
+              data-testid={`button-category-${category.toLowerCase().replace(' ', '-')}`}
+              type="button"
+              key={category}
+              onClick={() => setSelectedCategory(category)}
+              className={`rounded-full border px-3 py-1.5 text-xs font-bold uppercase tracking-wider transition-colors ${selectedCategory === category ? 'border-[#c2410c] bg-[#c2410c] text-white' : 'border-[#c9c0b5] bg-white/60 text-[#786e66] hover:border-[#c2410c] hover:text-[#c2410c]'}`}
+            >
+              {category === 'Handyman' ? <Paintbrush size={13} className="mr-1 inline" /> : category === 'Lawn Care' ? <Leaf size={13} className="mr-1 inline" /> : <Trees size={13} className="mr-1 inline" />}
+              {category}
+            </button>
+          ))}
+        </div>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {LIBRARY[selectedCategory].map((service) => (
+            <button
+              data-testid={`button-add-service-${service.service.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
+              type="button"
+              key={service.service}
+              onClick={() => addService(service)}
+              className="group flex items-center justify-between rounded-sm border border-[#ddd5ca] bg-white/55 px-2.5 py-2 text-left transition-colors hover:border-[#c2410c] hover:bg-[#fff4e7]"
+            >
+              <span className="pr-2 text-xs font-bold leading-tight text-[#41372f]">
+                {service.service}
+                <span className="mt-0.5 block font-mono text-[10px] font-normal text-[#a39990]">{money(service.rate)} / {service.unit}</span>
+              </span>
+              <Plus size={15} className="shrink-0 text-[#a39990] group-hover:text-[#c2410c]" />
+            </button>
+          ))}
+        </div>
+
+        <SectionRule title={`Bid Line Items · ${draft.lines.length}`} icon={Receipt} />
+        {draft.lines.length === 0 ? (
+          <div data-testid="empty-bid-lines" className="rounded-sm border border-dashed border-[#a99c90] bg-[#e9e3d9]/55 p-6 text-center font-mono text-xs text-[#786e66]">Choose services above to start the estimate.</div>
+        ) : (
+          <div className="space-y-2">
+            {draft.lines.map((line) => (
+              <div data-testid={`row-bid-line-${line.id}`} key={line.id} className="grid grid-cols-[minmax(0,1fr)_58px_88px_26px] items-center gap-2 rounded-sm border border-[#ddd5ca] bg-white/65 p-2">
+                <div className="min-w-0">
+                  <div className="truncate text-xs font-bold text-[#332b25]">{line.service}</div>
+                  <div className="font-mono text-[10px] uppercase text-[#a39990]">{line.category} · {line.unit}</div>
+                </div>
+                <input data-testid={`input-quantity-${line.id}`} aria-label={`Quantity for ${line.service}`} type="number" min="0" step="0.25" value={line.qty} onChange={(event) => patchLine(line.id, 'qty', Number(event.target.value))} className="planner-input w-full rounded-sm px-1.5 py-1.5 text-right font-mono text-xs" />
+                <label className="flex items-center rounded-sm border border-[#cfc8bd] bg-white px-1.5 py-1.5 font-mono text-xs"><span className="text-[#a39990]">$</span><input data-testid={`input-rate-${line.id}`} aria-label={`Rate for ${line.service}`} type="number" min="0" step="0.01" value={line.rate} onChange={(event) => patchLine(line.id, 'rate', Number(event.target.value))} className="w-full bg-transparent pl-1 outline-none" /></label>
+                <button data-testid={`button-remove-line-${line.id}`} aria-label={`Remove ${line.service}`} type="button" onClick={() => removeLine(line.id)} className="text-[#a39990] transition-colors hover:text-[#b42318]"><Trash2 size={15} /></button>
+              </div>
+            ))}
+          </div>
+        )}
+      </fieldset>
+    </div>
+  );
+}
+
+function EstimateSummary({
+  draft,
+  settings,
+  invoice,
+  setDraft,
+  onSave,
+  onApprove,
+  onDeny,
+  onProgressChange,
+  onPrintEstimate,
+  onDownloadEstimate,
+  onPrintInvoice,
+  onDownloadInvoice,
+  onOpenDrafts,
+}: {
+  draft: BidDraft;
+  settings: PlannerSettings;
+  invoice?: Invoice;
+  setDraft: Dispatch<SetStateAction<BidDraft>>;
+  onSave: () => void;
+  onApprove: () => void;
+  onDeny: () => void;
+  onProgressChange: (progress: JobProgress) => void;
+  onPrintEstimate: () => void;
+  onDownloadEstimate: () => void;
+  onPrintInvoice: () => void;
+  onDownloadInvoice: () => void;
+  onOpenDrafts: () => void;
+}) {
+  const subtotal = useMemo(() => draft.lines.reduce((sum, line) => sum + line.qty * line.rate, 0), [draft.lines]);
+  const materials = useMemo(() => draft.lines.reduce((sum, line) => sum + (line.category === 'Landscape' || line.category === 'Lawn Care' ? line.qty * line.rate * 0.35 : line.qty * line.rate * 0.2), 0), [draft.lines]);
+  const labor = Math.max(0, subtotal - materials);
+  const overhead = subtotal * (draft.overhead / 100);
+  const total = subtotal + overhead;
+  const readinessCount = Object.values(draft.readiness).filter(Boolean).length;
+  const categoryTotals = (Object.keys(LIBRARY) as BidCategory[]).map((category) => ({
+    category,
+    total: draft.lines.filter((line) => line.category === category).reduce((sum, line) => sum + line.qty * line.rate, 0),
+  }));
+  const patchSummaryQty = (id: string, qty: number) =>
+    setDraft((current) => current.status === 'approved' ? current : ({ ...current, updatedAt: new Date().toISOString(), lines: current.lines.map((line) => line.id === id ? { ...line, qty: Math.max(0, qty) } : line) }));
+  const toggleReady = (key: string) =>
+    setDraft((current) => current.status === 'approved' ? current : ({ ...current, readiness: { ...current.readiness, [key]: !current.readiness[key] }, updatedAt: new Date().toISOString() }));
+
+  return (
+    <div className="workbook-page workbook-grid rounded-r-md">
+      <div className="absolute left-7 top-5 hidden font-mono text-[10px] font-bold tracking-[0.2em] text-[#a39990] md:block">PAGE 14</div>
+      <div className="max-w-2xl">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <SectionRule title="Estimate Summary" icon={FileText} accent />
+            <div className="mb-2 flex items-center gap-2">
+              {settings.logoDataUrl && <img src={settings.logoDataUrl} alt={`${settings.companyName} logo`} className="max-h-10 max-w-[110px] object-contain" />}
+              <span className="label-caps text-[#786e66]">{settings.companyName}</span>
+            </div>
+            <h2 data-testid="text-estimate-title" className="font-display text-2xl font-bold tracking-[-0.04em] text-[#29231f]">{draft.jobName || 'Untitled estimate'}</h2>
+            <div className="mt-2 flex items-start gap-2 font-mono text-xs text-[#786e66]"><Home size={14} className="mt-0.5 shrink-0" /> <span>{draft.address || 'Add a service address'} · {draft.siteType}</span></div>
+            <div className="mt-1 flex items-start gap-2 text-xs text-[#786e66]"><Phone size={14} className="mt-0.5 shrink-0" /> <span>{draft.client || 'Client not named'} {draft.contact && `· ${draft.contact}`}</span></div>
+          </div>
+          <div data-testid="text-bid-total" className="shrink-0 rounded-sm border-2 border-[#c2410c] px-3 py-2 text-right">
+            <div className="font-mono text-[10px] font-bold uppercase tracking-widest text-[#c2410c]">Bid total</div>
+            <div className="font-display text-2xl font-bold text-[#29231f]">{money(total)}</div>
+          </div>
+        </div>
+
+        <div className="mt-6 grid grid-cols-3 gap-2">
+          {categoryTotals.map((item) => (
+            <div data-testid={`text-category-total-${item.category.toLowerCase().replace(' ', '-')}`} key={item.category} className="rounded-sm border border-[#d3cbc0] bg-white/60 p-2.5">
+              <div className="truncate text-[10px] font-bold uppercase tracking-wider text-[#786e66]">{item.category}</div>
+              <div className="mt-1 font-mono text-sm font-bold text-[#332b25]">{money(item.total)}</div>
+            </div>
+          ))}
+        </div>
+        <div className={`mt-4 flex flex-col gap-3 rounded-sm border p-3 sm:flex-row sm:items-center sm:justify-between ${draft.status === 'approved' ? 'border-[#a9cfba] bg-[#edf8f0]' : draft.status === 'denied' ? 'border-[#e6b9b4] bg-[#fdf0ee]' : 'border-[#d3cbc0] bg-white/55'}`}>
+          <div className="flex items-start gap-2 text-sm">
+            {draft.status === 'approved' ? <CheckCircle2 className="mt-0.5 shrink-0 text-[#236b4a]" size={18} /> : draft.status === 'denied' ? <XCircle className="mt-0.5 shrink-0 text-[#a32e29]" size={18} /> : <FileText className="mt-0.5 shrink-0 text-[#c2410c]" size={18} />}
+            <span>{draft.status === 'approved' ? <><strong className="text-[#236b4a]">Bid approved.</strong> Schedule this job next.</> : draft.status === 'denied' ? <><strong className="text-[#a32e29]">Bid denied.</strong> Revise the estimate before resubmitting.</> : <>Choose <strong>Approve bid</strong> or <strong>Deny bid</strong> when the client decision is known.</>}</span>
+          </div>
+          <label className="flex shrink-0 items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#786e66]">Job progress<select data-testid="select-job-progress" value={draft.progress} onChange={(event) => onProgressChange(event.target.value as JobProgress)} className="planner-input rounded-sm px-2 py-1.5 text-xs normal-case tracking-normal"><option value="not_started">Not started</option><option value="scheduled" disabled={draft.status !== 'approved'}>Scheduled</option><option value="in_progress" disabled={draft.status !== 'approved'}>In progress</option><option value="complete" disabled={draft.status !== 'approved'}>Complete</option></select></label>
+        </div>
+
+        <SectionRule title="Scope Pricing" icon={Receipt} />
+        {draft.lines.length === 0 ? (
+          <div data-testid="empty-summary-lines" className="rounded-sm border border-dashed border-[#a99c90] bg-[#e9e3d9]/55 p-6 text-center text-sm text-[#786e66]">No services priced yet. Add a service from the library on the left.</div>
+        ) : (
+          <div className="overflow-hidden rounded-sm border border-[#d3cbc0] bg-white/70">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[#e7e0d6] font-mono uppercase tracking-wider text-[#786e66]">
+                <tr><th className="px-3 py-2">Service</th><th className="px-2 py-2 text-right">Qty</th><th className="px-2 py-2 text-right">Rate</th><th className="px-3 py-2 text-right">Amount</th></tr>
+              </thead>
+              <tbody className="divide-y divide-[#e1d9ce]">
+                {draft.lines.map((line) => (
+                  <tr data-testid={`row-summary-line-${line.id}`} key={line.id}>
+                    <td className="px-3 py-2.5 font-bold text-[#41372f]"><span className="block">{line.service}</span><span className="font-mono text-[10px] font-normal uppercase text-[#a39990]">{line.category} · {line.unit}</span></td>
+                    <td className="px-2 py-2.5 text-right"><input data-testid={`input-summary-quantity-${line.id}`} aria-label={`Summary quantity for ${line.service}`} type="number" min="0" step="0.25" value={line.qty} disabled={draft.status === 'approved'} onChange={(event) => patchSummaryQty(line.id, Number(event.target.value))} className="planner-input w-12 rounded-sm px-1 py-1 text-right font-mono text-xs" /></td>
+                    <td className="px-2 py-2.5 text-right font-mono">{money(line.rate)}</td>
+                    <td className="px-3 py-2.5 text-right font-mono font-bold">{money(line.qty * line.rate)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        <div className="mt-5 rounded-sm border border-[#d3cbc0] bg-[#e9e3d9]/70 p-4">
+          <div className="space-y-2 font-mono text-sm">
+            <div className="flex justify-between"><span className="text-[#786e66]">Labor & service subtotal</span><span>{money(labor)}</span></div>
+            <div className="flex justify-between"><span className="text-[#786e66]">Materials / consumables allowance</span><span>{money(materials)}</span></div>
+            <div className="flex justify-between border-t border-[#c9c0b5] pt-2 font-bold"><span>Direct cost subtotal</span><span>{money(subtotal)}</span></div>
+            <div className="flex items-center justify-between"><label className="flex items-center gap-2 text-[#786e66]">Overhead & margin <select data-testid="select-overhead" value={draft.overhead} disabled={draft.status === 'approved'} onChange={(event) => setDraft((current) => current.status === 'approved' ? current : ({ ...current, overhead: Number(event.target.value), updatedAt: new Date().toISOString() }))} className="planner-input rounded-sm px-1.5 py-1 text-xs"><option value={10}>10%</option><option value={15}>15%</option><option value={18}>18%</option><option value={22}>22%</option><option value={25}>25%</option></select></label><span>{money(overhead)}</span></div>
+            <div className="flex justify-between border-t-2 border-[#332b25] pt-2 font-display text-base font-bold text-[#29231f]"><span>CLIENT PRICE</span><span data-testid="text-client-price">{money(total)}</span></div>
+          </div>
+        </div>
+
+        <SectionRule title={`Bid Readiness · ${readinessCount}/4`} icon={ShieldCheck} />
+        <div className="grid gap-1 sm:grid-cols-2">
+          <CheckItem id="scope" label="Scope and exclusions reviewed" checked={!!draft.readiness.scope} disabled={draft.status === 'approved'} onChange={() => toggleReady('scope')} />
+          <CheckItem id="measurements" label="Measurements / quantities verified" checked={!!draft.readiness.measurements} disabled={draft.status === 'approved'} onChange={() => toggleReady('measurements')} />
+          <CheckItem id="materials" label="Material allowance confirmed" checked={!!draft.readiness.materials} disabled={draft.status === 'approved'} onChange={() => toggleReady('materials')} />
+          <CheckItem id="start" label="Start window agreed with client" checked={!!draft.readiness.start} disabled={draft.status === 'approved'} onChange={() => toggleReady('start')} />
+        </div>
+
+        <div className="mt-5 rounded-sm border border-[#d3cbc0] bg-white/55 p-3">
+          <div className="mb-2 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#5d5148]"><FileText size={14} className="text-[#c2410c]" /> Client-facing notes</div>
+          <textarea data-testid="textarea-client-facing-notes" value={draft.clientNotes} disabled={draft.status === 'approved'} onChange={(event) => setDraft((current) => current.status === 'approved' ? current : ({ ...current, clientNotes: event.target.value, updatedAt: new Date().toISOString() }))} rows={3} placeholder="Warranty, exclusions, disposal, irrigation or plant guarantee details…" className="planner-input w-full resize-none rounded-sm px-2.5 py-2 text-xs leading-relaxed" />
+        </div>
+
+        {draft.progress === 'complete' && invoice && (
+          <div data-testid="card-generated-invoice" className="mt-5 rounded-sm border-2 border-[#236b4a] bg-[#edf8f0] p-4">
+            <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+              <div><div className="label-caps text-[#236b4a]">Invoice generated from estimate</div><div className="mt-1 font-display text-xl font-bold text-[#29231f]">{invoice.id} · {money(invoice.amount)}</div><div className="mt-1 text-xs text-[#5d5148]">Job complete · Ready to download or print for billing.</div></div>
+              <div className="flex gap-2 print-hide"><button data-testid="button-print-invoice" type="button" onClick={onPrintInvoice} className="action-secondary"><Printer size={14} /> Print</button><button data-testid="button-download-invoice" type="button" onClick={onDownloadInvoice} className="action-primary"><Download size={14} /> Download</button></div>
+            </div>
+          </div>
+        )}
+
+        <div className="print-hide mt-5 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          <button data-testid="button-open-drafts" type="button" onClick={onOpenDrafts} className="action-secondary"><ArrowDownToLine size={15} /> Open drafts</button>
+          <button data-testid="button-save-draft" type="button" onClick={onSave} className="action-secondary"><Save size={15} /> Save draft</button>
+          <button data-testid="button-print-estimate" type="button" onClick={onPrintEstimate} className="action-secondary"><Printer size={15} /> Print estimate</button>
+          <button data-testid="button-download-estimate" type="button" onClick={onDownloadEstimate} className="action-secondary"><Download size={15} /> Download estimate · HTML</button>
+          <button data-testid="button-approve-bid" type="button" disabled={draft.status === 'approved'} onClick={onApprove} className={draft.status === 'approved' ? 'action-secondary' : 'action-primary'}><CheckCircle2 size={15} /> {draft.status === 'approved' ? 'Bid approved' : 'Approve bid'}</button>
+          <button data-testid="button-deny-bid" type="button" disabled={draft.status === 'approved'} onClick={onDeny} className="action-secondary !border-[#b42318] !text-[#a32e29] disabled:cursor-not-allowed disabled:opacity-50"><XCircle size={15} /> {draft.status === 'denied' ? 'Bid denied' : 'Deny bid'}</button>
+        </div>
+        <div className="mt-3 text-center font-mono text-[10px] uppercase tracking-widest text-[#a39990]">Estimate #{draft.id.replace('draft-', 'BID-')} · Valid for 30 days · Tax not included</div>
+      </div>
+    </div>
+  );
+}
+
+function DraftDrawer({
+  drafts,
+  currentId,
+  onClose,
+  onOpen,
+  onDelete,
+  onNew,
+}: {
+  drafts: BidDraft[];
+  currentId: string;
+  onClose: () => void;
+  onOpen: (draft: BidDraft) => void;
+  onDelete: (id: string) => void;
+  onNew: () => void;
+}) {
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end bg-[#29231f]/30" onClick={onClose}>
+      <aside className="h-full w-full max-w-md overflow-y-auto bg-[#f4eee5] p-5 shadow-2xl" onClick={(event) => event.stopPropagation()}>
+        <div className="flex items-center justify-between border-b border-[#d3cbc0] pb-4">
+          <div><div className="label-caps text-[#c2410c]">Local workbook</div><h2 className="mt-1 font-display text-2xl font-bold text-[#29231f]">Saved drafts</h2></div>
+          <button data-testid="button-close-drafts" type="button" onClick={onClose} className="icon-button"><X size={18} /></button>
+        </div>
+        <button data-testid="button-new-estimate" type="button" onClick={onNew} className="action-primary mt-5 w-full"><Plus size={16} /> New estimate</button>
+        <div className="mt-5 space-y-2">
+          {drafts.length === 0 ? (
+            <div data-testid="empty-saved-drafts" className="rounded-sm border border-dashed border-[#a99c90] p-6 text-center text-sm text-[#786e66]">Saved estimates will appear here.</div>
+          ) : drafts.map((item) => (
+            <div data-testid={`card-saved-draft-${item.id}`} key={item.id} className={`rounded-sm border bg-white/65 p-3 ${currentId === item.id ? 'border-[#c2410c]' : 'border-[#d3cbc0]'}`}>
+              <div className="flex items-start justify-between gap-3">
+                <button data-testid={`button-reopen-draft-${item.id}`} type="button" onClick={() => onOpen(item)} className="min-w-0 flex-1 text-left">
+                  <div className="truncate font-display text-base font-bold text-[#332b25]">{item.jobName || 'Untitled estimate'}</div>
+                  <div className="mt-1 truncate text-sm text-[#786e66]">{item.client || 'Client not named'}</div>
+            <div className="mt-2 font-mono text-[10px] uppercase tracking-wide text-[#a39990]">{bidStatusLabel(item.status)} · {jobProgressLabel(item.progress)} · {new Date(item.updatedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</div>
+                </button>
+                <button data-testid={`button-delete-draft-${item.id}`} type="button" aria-label={`Delete ${item.jobName || 'draft'}`} onClick={() => onDelete(item.id)} className="icon-button text-[#8e8176] hover:text-[#b42318]"><Trash2 size={16} /></button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </aside>
+    </div>
+  );
+}
+
+export function ContractorPlanner() {
+  const [activePanel, setActivePanel] = useState<PanelId>('bid');
+  const [mobileNav, setMobileNav] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [draftDrawer, setDraftDrawer] = useState(false);
+  const [toast, setToast] = useState('');
+  const [settings, setSettings] = useState<PlannerSettings>(readPlannerSettings);
+  const [selectedCategory, setSelectedCategory] = useState<BidCategory>(() => readStorage('contractor-planner-category', 'Handyman'));
+  const [draft, setDraft] = useState<BidDraft>(() => normalizeDraft(readStorage('contractor-planner-current', INITIAL_DRAFT)));
+  const [savedDrafts, setSavedDrafts] = useState<BidDraft[]>(() => readStorage<Partial<BidDraft>[]>('contractor-planner-drafts', [INITIAL_DRAFT]).map(normalizeDraft));
+  const [timesheets, setTimesheets] = useState<TimesheetEntry[]>(() => readStorage('contractor-planner-timesheets', INITIAL_TIMESHEETS));
+  const [invoices, setInvoices] = useState<Invoice[]>(() => readStorage<Partial<Invoice>[]>('contractor-planner-invoices', []).map(normalizeInvoice));
+
+  useEffect(() => {
+    window.localStorage.setItem('contractor-planner-current', JSON.stringify(draft));
+  }, [draft]);
+  useEffect(() => {
+    window.localStorage.setItem('contractor-planner-drafts', JSON.stringify(savedDrafts));
+  }, [savedDrafts]);
+  useEffect(() => {
+    window.localStorage.setItem('contractor-planner-settings', JSON.stringify(settings));
+  }, [settings]);
+  useEffect(() => {
+    window.localStorage.setItem('contractor-planner-category', JSON.stringify(selectedCategory));
+  }, [selectedCategory]);
+  useEffect(() => {
+    window.localStorage.setItem('contractor-planner-timesheets', JSON.stringify(timesheets));
+  }, [timesheets]);
+  useEffect(() => {
+    window.localStorage.setItem('contractor-planner-invoices', JSON.stringify(invoices));
+  }, [invoices]);
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(''), 3200);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  const syncDraft = (updated: BidDraft) => {
+    setDraft(updated);
+    setSavedDrafts((current) => [updated, ...current.filter((item) => item.id !== updated.id)]);
+  };
+  const saveDraft = () => {
+    const saved = { ...draft, updatedAt: new Date().toISOString() };
+    syncDraft(saved);
+    setToast('Estimate saved to this browser');
+  };
+  const approveBid = () => {
+    syncDraft({ ...draft, status: 'approved', updatedAt: new Date().toISOString() });
+    setToast(`Bid approved — schedule ${draft.jobName || 'this job'} next`);
+  };
+  const denyBid = () => {
+    syncDraft({ ...draft, status: 'denied', updatedAt: new Date().toISOString() });
+    setToast('Bid marked denied — revise before resubmitting');
+  };
+  const updateProgress = (progress: JobProgress) => {
+    if (progress !== 'not_started' && draft.status !== 'approved') {
+      setToast('Approve the bid before scheduling or progressing the job');
+      return;
+    }
+    const updated = { ...draft, progress, updatedAt: new Date().toISOString() };
+    syncDraft(updated);
+    if (progress === 'complete') {
+      const invoice: Invoice = { id: `INV-${updated.id.replace('draft-', '')}`, estimateId: updated.id, jobName: updated.jobName || 'Untitled job', client: updated.client, address: updated.address, amount: calculateDraftTotal(updated), overhead: updated.overhead, lines: updated.lines.map((line) => ({ ...line })), issuedAt: new Date().toISOString(), status: 'ready' };
+      setInvoices((current) => [invoice, ...current.filter((item) => item.estimateId !== updated.id)]);
+      setToast(`Job complete — ${invoice.id} generated from estimate`);
+    } else {
+      setToast(`Job progress updated: ${jobProgressLabel(progress)}`);
+    }
+  };
+  const openDraft = (item: BidDraft) => {
+    setDraft(normalizeDraft(item));
+    setDraftDrawer(false);
+    setActivePanel('bid');
+    setToast(`Reopened ${item.jobName || 'saved estimate'}`);
+  };
+  const newEstimate = () => {
+    const fresh: BidDraft = { ...INITIAL_DRAFT, id: `draft-${Date.now().toString().slice(-6)}`, jobName: '', client: '', address: '', contact: '', scope: '', siteNotes: '', clientNotes: '', overhead: settings.defaultOverhead, lines: [], readiness: { scope: false, measurements: false, materials: false, start: false }, status: 'draft', progress: 'not_started', updatedAt: new Date().toISOString() };
+    setDraft(fresh);
+    setDraftDrawer(false);
+    setActivePanel('bid');
+    setToast('New estimate started');
+  };
+  const deleteDraft = (id: string) => {
+    setSavedDrafts((current) => current.filter((item) => item.id !== id));
+    setInvoices((current) => current.filter((invoice) => invoice.estimateId !== id));
+    if (draft.id === id) setToast('Saved estimate and invoice removed');
+  };
+  const printDocument = (target: 'estimate' | 'timesheets' | 'invoice' | 'page') => {
+    document.body.dataset.printTarget = target;
+    window.print();
+    window.setTimeout(() => { delete document.body.dataset.printTarget; }, 500);
+  };
+  const downloadEstimate = async () => {
+    const html = await inlineLogoForDownload(estimateHtml(draft, settings), settings.logoDataUrl);
+    downloadText(`${safeFileName(draft.jobName)}-estimate.html`, html, 'text/html');
+    setToast('Estimate download started');
+  };
+  const currentInvoice = invoices.find((invoice) => invoice.estimateId === draft.id);
+  const downloadInvoice = async () => {
+    if (!currentInvoice) return;
+    const html = await inlineLogoForDownload(invoiceHtml(currentInvoice, draft, settings), settings.logoDataUrl);
+    downloadText(`${safeFileName(currentInvoice.id)}-invoice.html`, html, 'text/html');
+    setToast('Invoice download started');
+  };
+  const downloadTimesheets = () => {
+    downloadText(`${safeFileName(settings.companyName)}-timesheets.csv`, timesheetCsv(timesheets, settings.companyName), 'text/csv;charset=utf-8');
+    setToast('Timesheet CSV download started');
+  };
+  const handleLogoUpload = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setToast('Choose an image file for the logo');
+      return;
+    }
+    if (file.size > 1_500_000) {
+      setToast('Logo must be smaller than 1.5 MB');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setSettings((current) => ({ ...current, logoDataUrl: reader.result as string }));
+        setToast('Logo saved to personalization');
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+  const jobs = Array.from(new Set([draft.jobName, ...savedDrafts.map((item) => item.jobName)].filter(Boolean)));
+
+  return (
+    <div className="planner-app min-h-[100dvh] text-[#29231f]">
+      <header className="sticky top-0 z-40 border-b-4 border-[#c2410c] bg-[#29231f] text-[#f4eee5] shadow-xl">
+        <div className="mx-auto max-w-[1600px] px-4 md:px-8">
+          <div className="flex items-center justify-between gap-4 py-3.5">
+            <div className="flex items-center gap-3">
+              <div className="flex size-12 items-center justify-center overflow-hidden rounded-sm bg-[#171914] p-1">{settings.logoDataUrl ? <img src={settings.logoDataUrl} alt="" className="size-full object-contain" /> : <HardHat size={23} />}</div>
+              <div>
+              <div className="max-w-[190px] truncate font-display text-[13px] font-bold uppercase tracking-[0.04em] leading-none sm:text-base sm:tracking-[0.1em] md:max-w-none md:text-xl md:tracking-[0.12em]">{settings.companyName}</div>
+                <div className="mt-1 hidden items-center gap-2 font-mono text-[9px] uppercase tracking-wider text-[#b9afa2] sm:flex"><span>Landscaping · Stonework · Property Maintenance</span></div>
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5 md:gap-3">
+              <div className="hidden text-right md:block"><div className="text-xs font-bold">Week 41</div><div className="font-mono text-[10px] text-[#b9afa2]">OPERATIONS DESK</div></div>
+              <button data-testid="button-print-page" type="button" onClick={() => printDocument('page')} className="icon-button-dark" aria-label="Print current page" title="Print current page"><Printer size={17} /></button>
+              <button data-testid="button-settings" type="button" onClick={() => setSettingsOpen((open) => !open)} className="icon-button-dark"><Settings2 size={18} /></button>
+              <button data-testid="button-mobile-menu" type="button" onClick={() => setMobileNav((open) => !open)} className="icon-button-dark md:hidden">{mobileNav ? <PanelLeftClose size={20} /> : <Menu size={20} />}</button>
+            </div>
+          </div>
+          <nav className={`${mobileNav ? 'flex' : 'hidden'} planner-scrollbar -mx-1 gap-1 overflow-x-auto pb-0 md:flex`}>
+            {TABS.map((tab) => {
+              const Icon = tab.icon;
+              return <button data-testid={`button-tab-${tab.id}`} type="button" key={tab.id} onClick={() => { setActivePanel(tab.id); setMobileNav(false); }} className={`flex shrink-0 items-center gap-2 rounded-t-md border-x-2 border-t-2 px-3 py-2.5 text-xs font-bold tracking-wide transition-colors md:px-4 md:text-sm ${activePanel === tab.id ? 'border-[#29231f] bg-[#f4eee5] text-[#29231f]' : 'border-transparent bg-[#39322c] text-[#b9afa2] hover:bg-[#494037] hover:text-[#f4eee5]'}`}><Icon size={16} className={activePanel === tab.id ? 'text-[#c2410c]' : ''} />{tab.label}</button>;
+            })}
+          </nav>
+        </div>
+      </header>
+
+      {activePanel === 'bid' ? (
+        <main className="print-estimate mx-auto flex w-full max-w-[1600px] justify-center p-3 pb-16 md:p-7 md:pb-20">
+          <div className="flex w-full flex-col gap-2 rounded-xl bg-[#29231f] p-2 shadow-2xl ring-1 ring-[#1f1b18] md:p-3 xl:flex-row xl:gap-3">
+            <BidBuilder draft={draft} setDraft={setDraft} selectedCategory={selectedCategory} setSelectedCategory={setSelectedCategory} />
+            <EstimateSummary draft={draft} settings={settings} invoice={currentInvoice} setDraft={setDraft} onSave={saveDraft} onApprove={approveBid} onDeny={denyBid} onProgressChange={updateProgress} onPrintEstimate={() => printDocument('estimate')} onDownloadEstimate={downloadEstimate} onPrintInvoice={() => printDocument('invoice')} onDownloadInvoice={downloadInvoice} onOpenDrafts={() => setDraftDrawer(true)} />
+          </div>
+        </main>
+      ) : activePanel === 'timesheets' ? (
+        <TimesheetsPanel entries={timesheets} setEntries={setTimesheets} jobs={jobs} companyName={settings.companyName} logoSrc={settings.logoDataUrl} onPrint={() => printDocument('timesheets')} onDownload={downloadTimesheets} />
+      ) : <OperationsPanel panel={activePanel} />}
+
+      {currentInvoice && (
+        <div className="print-invoice-only">
+          <div className="invoice-print-header">
+            <div className="flex items-start gap-3">{settings.logoDataUrl && <img src={settings.logoDataUrl} alt="" className="max-h-16 max-w-[130px] object-contain" />}<div><div className="label-caps text-[#c2410c]">{settings.companyName}</div><div className="mt-1 font-mono text-xs text-[#786e66]">{settings.estimatorName}</div></div></div>
+            <div className="text-right"><div className="label-caps text-[#c2410c]">Invoice</div><div className="font-mono text-sm">{currentInvoice.id}</div><div className="mt-1 text-xs text-[#786e66]">{new Date(currentInvoice.issuedAt).toLocaleDateString()}</div></div>
+          </div>
+          <h1 className="mt-10 font-display text-4xl font-bold">{currentInvoice.jobName}</h1>
+          <p className="mt-2 text-sm text-[#786e66]">Bill to: {currentInvoice.client || 'Client not named'}<br />Generated from estimate {draft.id.replace('draft-', 'BID-')}</p>
+          <div className="mt-8 border-y border-[#d3cbc0] py-5">
+            <div className="mb-2 grid grid-cols-[minmax(0,1fr)_auto] border-b border-[#d3cbc0] pb-2 font-mono text-[10px] font-bold uppercase tracking-wider text-[#786e66]"><span>Completed estimate work</span><span>Amount</span></div>
+            {currentInvoice.lines.map((line) => <div key={line.id} className="grid grid-cols-[minmax(0,1fr)_auto] gap-4 border-b border-[#e1d9ce] py-3 text-sm"><span><strong>{line.service}</strong><small className="mt-1 block font-mono text-[10px] text-[#8a7e73]">{line.category} · {line.qty} {line.unit} × {money(line.rate)}</small></span><strong>{money(line.qty * line.rate)}</strong></div>)}
+            {!currentInvoice.lines.length && <p className="py-3 text-sm text-[#786e66]">No priced work on estimate.</p>}
+            <div className="mt-4 flex justify-between border-t border-[#d3cbc0] pt-3 text-sm"><span>Service subtotal</span><strong>{money(currentInvoice.lines.reduce((sum, line) => sum + line.qty * line.rate, 0))}</strong></div>
+            <div className="mt-2 flex justify-between text-sm"><span>Overhead & margin ({currentInvoice.overhead}%)</span><strong>{money(currentInvoice.amount - currentInvoice.lines.reduce((sum, line) => sum + line.qty * line.rate, 0))}</strong></div>
+            <div className="mt-4 flex justify-between border-t-2 border-[#332b25] pt-4 font-display text-2xl font-bold"><span>Amount due</span><span>{money(currentInvoice.amount)}</span></div>
+          </div>
+          <p className="mt-8 bg-[#f4eee5] p-4 text-sm text-[#5d5148]">This invoice was generated from the approved estimate when the job was marked complete.</p>
+        </div>
+      )}
+
+      {settingsOpen && (
+        <div className="fixed right-4 top-[74px] z-50 w-[min(340px,calc(100vw-2rem))] rounded-sm border border-[#554a40] bg-[#f4eee5] p-4 shadow-2xl">
+          <div className="flex items-center justify-between"><div><div className="label-caps text-[#c2410c]">Personalization</div><h2 className="font-display text-lg font-bold">Desk details</h2></div><button data-testid="button-close-settings" type="button" onClick={() => setSettingsOpen(false)} className="icon-button"><X size={16} /></button></div>
+          <label className="mt-4 block"><span className="label-caps">Company name</span><input data-testid="input-company-name" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.companyName} onChange={(event) => setSettings((current) => ({ ...current, companyName: event.target.value }))} /></label>
+          <label className="mt-3 block"><span className="label-caps">Estimator initials</span><input data-testid="input-estimator-name" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.estimatorName} onChange={(event) => setSettings((current) => ({ ...current, estimatorName: event.target.value }))} /></label>
+          <label className="mt-3 block"><span className="label-caps">Default overhead</span><select data-testid="select-default-overhead" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.defaultOverhead} onChange={(event) => setSettings((current) => ({ ...current, defaultOverhead: Number(event.target.value) }))}>{[10, 15, 18, 22, 25].map((value) => <option key={value} value={value}>{value}%</option>)}</select></label>
+          <div className="mt-4 border-t border-[#d3cbc0] pt-3">
+            <span className="label-caps">Company logo</span>
+            <div className="mt-2 flex items-center gap-3">{settings.logoDataUrl ? <img src={settings.logoDataUrl} alt="Current company logo" className="size-12 rounded-sm border border-[#d3cbc0] bg-white object-contain p-1" /> : <div className="flex size-12 items-center justify-center rounded-sm border border-dashed border-[#b9afa2] text-[#a39990]"><Plus size={18} /></div>}<label className="action-secondary flex-1 cursor-pointer justify-center"><Upload size={14} /> {settings.logoDataUrl ? 'Replace logo' : 'Add logo'}<input data-testid="input-company-logo" type="file" accept="image/png,image/jpeg,image/svg+xml,image/webp" onChange={handleLogoUpload} className="sr-only" /></label></div>
+            {settings.logoDataUrl && <button data-testid="button-remove-logo" type="button" onClick={() => setSettings((current) => ({ ...current, logoDataUrl: '' }))} className="mt-2 text-xs font-bold text-[#a32e29] hover:underline">Remove logo</button>}
+          </div>
+          <div className="mt-4 border-t border-[#d3cbc0] pt-3 font-mono text-[10px] uppercase tracking-wider text-[#8e8176]">Personalization saved locally in this browser</div>
+        </div>
+      )}
+      {draftDrawer && <DraftDrawer drafts={savedDrafts} currentId={draft.id} onClose={() => setDraftDrawer(false)} onOpen={openDraft} onDelete={deleteDraft} onNew={newEstimate} />}
+      {toast && <div data-testid="status-toast" role="status" className="fixed bottom-5 left-1/2 z-[60] -translate-x-1/2 rounded-sm bg-[#29231f] px-4 py-3 font-mono text-xs font-bold text-[#f4eee5] shadow-xl">{toast}</div>}
+    </div>
+  );
+}
