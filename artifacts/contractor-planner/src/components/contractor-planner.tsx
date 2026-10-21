@@ -876,7 +876,7 @@ function BidBuilder({
     setDraft((current) => current.status === 'accepted' ? current : ({ ...current, updatedAt: new Date().toISOString(), lines: current.lines.filter((line) => line.id !== id) }));
 
   return (
-    <div className="workbook-page workbook-grid rounded-l-md">
+    <div className="workbook-page workbook-grid !overflow-visible rounded-l-md">
       <fieldset disabled={draft.status === 'accepted'} className="min-w-0 max-w-2xl border-0 p-0 disabled:cursor-not-allowed">
         <SectionRule title="Bid Generator" icon={Calculator} accent />
         <div className="mb-5 flex items-start justify-between gap-4">
@@ -1017,7 +1017,7 @@ function EstimateSummary({
   };
 
   return (
-    <div className="workbook-page workbook-grid rounded-r-md">
+    <div className="workbook-page workbook-grid !overflow-visible rounded-r-md">
       <div className="max-w-2xl">
         <div className="flex items-start justify-between gap-4">
           <div>
