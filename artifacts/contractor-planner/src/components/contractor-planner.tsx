@@ -534,7 +534,7 @@ function timesheetCsv(entries: TimesheetEntry[], companyName: string) {
 
 function SectionRule({ title, icon: Icon, accent = false }: { title: string; icon: typeof Wrench; accent?: boolean }) {
   return (
-    <div className={`mb-4 mt-7 flex items-center gap-2 border-b-[3px] border-[#332b25] pb-1 first:mt-0 ${accent ? 'text-[#c2410c]' : 'text-[#29231f]'}`}>
+    <div className={`mb-4 mt-7 flex items-center gap-2 first:mt-0 ${accent ? 'text-[#c2410c]' : 'text-[#29231f]'}`}>
       <Icon size={18} strokeWidth={2.5} />
       <h2 className="font-display text-[15px] font-bold uppercase tracking-[0.17em]">{title}</h2>
     </div>
@@ -876,7 +876,7 @@ function BidBuilder({
     setDraft((current) => current.status === 'accepted' ? current : ({ ...current, updatedAt: new Date().toISOString(), lines: current.lines.filter((line) => line.id !== id) }));
 
   return (
-    <div className="workbook-page workbook-grid !overflow-visible h-auto self-start rounded-l-md">
+    <div className="workbook-page !overflow-visible h-auto self-start rounded-l-md bg-[#fffdfa]">
       <fieldset disabled={draft.status === 'accepted'} className="min-w-0 max-w-2xl border-0 p-0 disabled:cursor-not-allowed">
         <SectionRule title="Bid Generator" icon={Calculator} accent />
         <div className="mb-5 flex items-start justify-between gap-4">
@@ -1017,7 +1017,7 @@ function EstimateSummary({
   };
 
   return (
-    <div className="workbook-page workbook-grid !overflow-visible h-auto self-start rounded-r-md">
+    <div className="workbook-page !overflow-visible h-auto self-start rounded-r-md bg-[#fffdfa]">
       <div className="max-w-2xl">
         <div className="flex items-start justify-between gap-4">
           <div>
