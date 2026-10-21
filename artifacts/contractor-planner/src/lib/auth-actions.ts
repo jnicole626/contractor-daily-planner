@@ -11,7 +11,7 @@ function readApiError(result: unknown, fallback: string): string {
 }
 
 export async function checkPrivateSession(): Promise<boolean> {
-  const response = await fetch("/api/auth/me", { credentials: "same-origin" });
+  const response = await fetch("/api/auth/me", { credentials: "include" });
   if (!response.ok) throw new Error("Could not verify the private session.");
   const result = (await response.json()) as { authenticated?: unknown };
   return result.authenticated === true;
@@ -20,7 +20,7 @@ export async function checkPrivateSession(): Promise<boolean> {
 export async function signIn(email: string, password: string): Promise<void> {
   const response = await fetch("/api/auth/login", {
     method: "POST",
-    credentials: "same-origin",
+    credentials: "include",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email, password }),
   });
@@ -31,7 +31,7 @@ export async function signIn(email: string, password: string): Promise<void> {
 export async function signOut(): Promise<void> {
   const response = await fetch("/api/auth/logout", {
     method: "POST",
-    credentials: "same-origin",
+    credentials: "include",
     headers: { "Content-Type": "application/json" },
     body: "{}",
   });

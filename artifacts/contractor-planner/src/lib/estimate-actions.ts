@@ -132,7 +132,7 @@ export interface PublicEstimate {
 
 async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
-    credentials: "same-origin",
+    credentials: "include",
     ...init,
     headers: {
       "Content-Type": "application/json",

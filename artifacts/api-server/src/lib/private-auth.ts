@@ -145,7 +145,10 @@ function sessionCookieOptions(req: Request): CookieOptions {
     httpOnly: true,
     maxAge: SESSION_DURATION_MS,
     path: "/",
-    sameSite: secure ? "none" : "lax",
+    // The frontend and API share the same browser origin through the Replit
+    // proxy, so Lax is sufficient and avoids preview browsers rejecting a
+    // Secure/SameSite=None cookie when proxy headers are inconsistent.
+    sameSite: "lax",
     secure,
   };
 }
