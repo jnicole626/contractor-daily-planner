@@ -1,3 +1,15 @@
+function readApiError(result: unknown, fallback: string): string {
+  if (
+    result &&
+    typeof result === "object" &&
+    "error" in result &&
+    typeof result.error === "string"
+  ) {
+    return result.error;
+  }
+  return fallback;
+}
+
 export async function checkPrivateSession(): Promise<boolean> {
   const response = await fetch("/api/auth/me", { credentials: "same-origin" });
   if (!response.ok) throw new Error("Could not verify the private session.");
@@ -5,20 +17,15 @@ export async function checkPrivateSession(): Promise<boolean> {
   return result.authenticated === true;
 }
 
-export async function signIn(password: string): Promise<void> {
+export async function signIn(email: string, password: string): Promise<void> {
   const response = await fetch("/api/auth/login", {
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ password }),
+    body: JSON.stringify({ email, password }),
   });
   const result: unknown = await response.json().catch(() => null);
-  if (!response.ok) {
-    const message = result && typeof result === "object" && "error" in result && typeof result.error === "string"
-      ? result.error
-      : "Could not sign in.";
-    throw new Error(message);
-  }
+  if (!response.ok) throw new Error(readApiError(result, "Could not sign in."));
 }
 
 export async function signOut(): Promise<void> {

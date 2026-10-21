@@ -1,4 +1,4 @@
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import type {
   CookieOptions,
   NextFunction,
@@ -12,7 +12,7 @@ const SESSION_DURATION_MS = 8 * 60 * 60 * 1000;
 const SESSION_VERSION = "v1";
 
 export interface PrivateAuthConfig {
-  password: string;
+  allowedEmail: string;
   sessionSecret: string;
 }
 
@@ -29,32 +29,14 @@ interface ErrorResponse {
  * value and keeps configuration access in one auditable place.
  */
 export function getPrivateAuthConfig(): PrivateAuthConfig | null {
-  const password = process.env.APP_PASSWORD;
+  const allowedEmail = process.env.ALLOWED_LOGIN_EMAIL?.trim().toLowerCase();
   const sessionSecret = process.env.SESSION_SECRET;
 
-  if (!password || !sessionSecret) {
+  if (!allowedEmail || !sessionSecret) {
     return null;
   }
 
-  return { password, sessionSecret };
-}
-
-/**
- * Compares fixed-length SHA-256 digests so a length mismatch does not reveal
- * timing information about the configured password.
- */
-export function verifyPrivatePassword(password: string): boolean {
-  const config = getPrivateAuthConfig();
-  if (!config) {
-    return false;
-  }
-
-  const suppliedDigest = createHash("sha256").update(password, "utf8").digest();
-  const configuredDigest = createHash("sha256")
-    .update(config.password, "utf8")
-    .digest();
-
-  return timingSafeEqual(suppliedDigest, configuredDigest);
+  return { allowedEmail, sessionSecret };
 }
 
 function signSession(payload: string, sessionSecret: string): string {

@@ -1,3 +1,4 @@
+import { createClient } from "@supabase/supabase-js";
 import { Router, type RequestHandler } from "express";
 import {
   clearPrivateSessionCookie,
@@ -5,7 +6,6 @@ import {
   hasPrivateSession,
   requireSameOrigin,
   setPrivateSessionCookie,
-  verifyPrivatePassword,
 } from "../lib/private-auth";
 
 const FAILED_LOGIN_WINDOW_MS = 15 * 60 * 1000;
@@ -13,17 +13,15 @@ const MAX_FAILED_LOGINS = 10;
 const MAX_TRACKED_IPS = 10_000;
 
 interface LoginRequestBody {
+  email?: unknown;
   password?: unknown;
 }
-
 interface AuthenticatedResponse {
   authenticated: boolean;
 }
-
 interface ErrorResponse {
   error: string;
 }
-
 interface FailedLoginWindow {
   attempts: number;
   resetAt: number;
@@ -32,34 +30,23 @@ interface FailedLoginWindow {
 const failedLoginsByIp = new Map<string, FailedLoginWindow>();
 
 function getClientIp(req: Parameters<RequestHandler>[0]): string {
-  // req.ip respects Express's trust-proxy setting when the application enables
-  // it, while defaulting to the remote address for local development.
   return req.ip || req.socket.remoteAddress || "unknown";
 }
 
 function pruneExpiredLoginWindows(now: number): void {
   for (const [ip, window] of failedLoginsByIp) {
-    if (window.resetAt <= now) {
-      failedLoginsByIp.delete(ip);
-    }
+    if (window.resetAt <= now) failedLoginsByIp.delete(ip);
   }
 }
 
 function getRetryAfterSeconds(ip: string, now: number): number | null {
   const window = failedLoginsByIp.get(ip);
-  if (!window) {
-    return null;
-  }
-
+  if (!window) return null;
   if (window.resetAt <= now) {
     failedLoginsByIp.delete(ip);
     return null;
   }
-
-  if (window.attempts < MAX_FAILED_LOGINS) {
-    return null;
-  }
-
+  if (window.attempts < MAX_FAILED_LOGINS) return null;
   return Math.max(1, Math.ceil((window.resetAt - now) / 1000));
 }
 
@@ -69,17 +56,27 @@ function recordFailedLogin(ip: string, now: number): void {
     existing.attempts += 1;
     return;
   }
-
   if (failedLoginsByIp.size >= MAX_TRACKED_IPS) {
     const oldestIp = failedLoginsByIp.keys().next().value;
-    if (oldestIp) {
-      failedLoginsByIp.delete(oldestIp);
-    }
+    if (oldestIp) failedLoginsByIp.delete(oldestIp);
   }
-
   failedLoginsByIp.set(ip, {
     attempts: 1,
     resetAt: now + FAILED_LOGIN_WINDOW_MS,
+  });
+}
+
+function createSupabaseAuthClient() {
+  const supabaseUrl = process.env.SUPABASE_URL;
+  const supabaseKey =
+    process.env.SUPABASE_ANON_KEY ?? process.env.SUPABASE_PUBLISHABLE_KEY;
+  if (!supabaseUrl || !supabaseKey) return null;
+  return createClient(supabaseUrl, supabaseKey, {
+    auth: {
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+      persistSession: false,
+    },
   });
 }
 
@@ -87,11 +84,13 @@ const login: RequestHandler<
   Record<string, string>,
   AuthenticatedResponse | ErrorResponse,
   LoginRequestBody
-> = (req, res) => {
+> = async (req, res) => {
   const now = Date.now();
   pruneExpiredLoginWindows(now);
 
-  if (!getPrivateAuthConfig()) {
+  const config = getPrivateAuthConfig();
+  const supabase = createSupabaseAuthClient();
+  if (!config || !supabase) {
     res.status(503).json({ error: "Authentication is not configured." });
     return;
   }
@@ -106,21 +105,32 @@ const login: RequestHandler<
     return;
   }
 
-  if (typeof req.body?.password !== "string") {
+  const email = typeof req.body?.email === "string"
+    ? req.body.email.trim().toLowerCase()
+    : "";
+  const password = typeof req.body?.password === "string"
+    ? req.body.password
+    : "";
+  if (!email || !password || email !== config.allowedEmail) {
     recordFailedLogin(clientIp, now);
-    res.status(400).json({ error: "A password is required." });
+    res.status(401).json({ error: "Invalid email or password." });
     return;
   }
 
-  if (!verifyPrivatePassword(req.body.password)) {
-    recordFailedLogin(clientIp, now);
-    res.status(401).json({ error: "Invalid credentials." });
-    return;
-  }
+  try {
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error || data.user?.email?.trim().toLowerCase() !== config.allowedEmail) {
+      recordFailedLogin(clientIp, now);
+      res.status(401).json({ error: "Invalid email or password." });
+      return;
+    }
 
-  failedLoginsByIp.delete(clientIp);
-  setPrivateSessionCookie(req, res);
-  res.status(200).json({ authenticated: true });
+    failedLoginsByIp.delete(clientIp);
+    setPrivateSessionCookie(req, res);
+    res.status(200).json({ authenticated: true });
+  } catch {
+    res.status(503).json({ error: "The sign-in service could not be reached. Try again." });
+  }
 };
 
 const me: RequestHandler<Record<string, string>, AuthenticatedResponse> = (
@@ -138,10 +148,9 @@ const logout: RequestHandler<Record<string, string>, AuthenticatedResponse> = (
   res.status(200).json({ authenticated: false });
 };
 
-/** Mount under /api to expose /api/auth/login, /api/auth/me, and /api/auth/logout. */
+/** Mount under /api to expose private email/password sign-in and session checks. */
 export const authRouter = Router();
 authRouter.post("/auth/login", requireSameOrigin, login);
 authRouter.get("/auth/me", me);
 authRouter.post("/auth/logout", requireSameOrigin, logout);
-
 export default authRouter;
