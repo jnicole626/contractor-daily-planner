@@ -1032,11 +1032,6 @@ export function Contractor() {
                   backgroundPositionY: '8px'
                 }}
              >
-               {/* Page Header (Date) */}
-               <div className="absolute top-4 right-8 font-mono text-xs text-stone-400 font-bold tracking-widest hidden md:block">
-                 PAGE {TABS.findIndex(t => t.id === activeTab) * 2 + 1}
-               </div>
-               
                {renderLeftPage()}
              </div>
            </div>
@@ -1056,11 +1051,6 @@ export function Contractor() {
                   backgroundPositionY: '8px'
                 }}
              >
-               {/* Page Header (Date) */}
-               <div className="absolute top-4 left-8 font-mono text-xs text-stone-400 font-bold tracking-widest hidden md:block">
-                 PAGE {TABS.findIndex(t => t.id === activeTab) * 2 + 2}
-               </div>
-
                {renderRightPage()}
              </div>
            </div>
