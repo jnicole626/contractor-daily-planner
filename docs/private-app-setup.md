@@ -1,6 +1,6 @@
 # SoloStone private app setup
 
-The internal app uses one shared Supabase Auth account for the owners. Server code allows only `solostoneservices@gmail.com` to open the private dashboard or call business APIs; no deployment setting can widen that allowlist. There is no sign-up page in the app. Customers do not sign in; their estimate approval page is available only through an unguessable, estimate-specific link.
+The internal app uses one shared Supabase Auth account for the owners. Server code allows only `solostoneservices@gmail.com` to open the private dashboard or call business APIs; no deployment setting can widen that allowlist. There is no sign-up page in the app. Customers do not sign in or access the app; emailed estimate and service-agreement PDFs are signed and returned by email.
 
 ## Supabase Auth setup
 
@@ -23,7 +23,6 @@ Add these values in the Replit app's **Tools → Secrets** panel. Do not commit 
 | `SMTP_USER` | SMTP account or provider-issued SMTP username. |
 | `SMTP_PASS` | SMTP password or provider-issued SMTP token; never use an ordinary Gmail password. |
 | `ESTIMATE_FROM_EMAIL` | Sender address verified with the chosen mail provider. |
-| `PUBLIC_APP_URL` | Public app base URL used in customer approval links. |
 
 Optional settings are `APP_ORIGIN` (exact browser origin if proxy headers are unusual), `SMTP_SECURE`, `SMTP_REQUIRE_TLS`, and `BUSINESS_TIME_ZONE`. The timezone defaults to `America/Chicago`; set it to the actual service-area zone before dispatch is relied on.
 
@@ -41,7 +40,6 @@ Apply migrations to a new or test database first. Do not run migrations against 
 
 - Serve the internal app and API over HTTPS. The session cookie is `HttpOnly`, signed, and short-lived; unsafe authenticated requests require a same-origin browser origin.
 - The server accepts only `solostoneservices@gmail.com`, even if another user exists in the Supabase project. The app has no public registration form.
-- Customers do not sign in. Their approval page is reachable only with its high-entropy token and records typed-name acceptance against a specific estimate version.
-- Email delivery uses SMTP. If email settings are absent, estimates can still be saved as drafts, but sending reports a configuration error and does not mark the estimate as sent.
+- Customers do not sign in or access a customer portal. Email delivery uses SMTP and attaches the estimate and landscaping service agreement as PDFs for signature and reply. If email settings are absent, estimates can still be saved as drafts, but sending reports a configuration error and does not mark the estimate as sent.
 - Dispatch applies team-member weekly availability and a 30-minute buffer before and after assigned jobs.
 - Service plans support recurring lawn-care and landscaping visits; handyman and construction jobs can be quoted as individual fixed-price work.

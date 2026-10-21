@@ -4,6 +4,7 @@ import { Router, type IRouter, type Request, type Response } from "express";
 import { z } from "zod/v4";
 import { requirePrivateAuth } from "../lib/private-auth";
 import { sendEstimateApprovalEmail } from "../lib/mailer";
+import { createEstimateAttachments } from "../lib/estimate-documents";
 import {
   customers,
   db,
@@ -649,15 +650,29 @@ router.post("/estimates/:estimateId/send", requirePrivateAuth, async (req: Reque
         currency: estimateVersions.currency,
         scopeSummary: estimateVersions.scopeSummary,
         fixedPriceStatement: estimateVersions.fixedPriceStatement,
+        lineItems: estimateVersions.lineItems,
+        subtotalCents: estimateVersions.subtotalCents,
+        discountCents: estimateVersions.discountCents,
+        taxCents: estimateVersions.taxCents,
+        depositDueCents: estimateVersions.depositDueCents,
+        exclusions: estimateVersions.exclusions,
+        paymentTerms: estimateVersions.paymentTerms,
+        scheduleTerms: estimateVersions.scheduleTerms,
         jobId: jobs.id,
         jobNumber: jobs.jobNumber,
         jobTitle: jobs.title,
         customerName: customers.name,
         customerEmail: customers.email,
+        propertyAddressLine1: properties.addressLine1,
+        propertyAddressLine2: properties.addressLine2,
+        propertyCity: properties.city,
+        propertyRegion: properties.region,
+        propertyPostalCode: properties.postalCode,
       }).from(estimates)
         .innerJoin(estimateVersions, eq(estimateVersions.id, estimates.currentVersionId))
         .innerJoin(jobs, eq(jobs.id, estimates.jobId))
         .innerJoin(customers, eq(customers.id, jobs.customerId))
+        .innerJoin(properties, and(eq(properties.id, jobs.propertyId), eq(properties.customerId, customers.id)))
         .where(eq(estimates.id, estimateId)).limit(1);
       if (!current) return { error: "Estimate not found.", status: 404 as const };
       if (!["draft", "sent", "viewed"].includes(current.versionStatus)) {
@@ -665,7 +680,26 @@ router.post("/estimates/:estimateId/send", requirePrivateAuth, async (req: Reque
       }
       if (!current.customerEmail) return { error: "Add a customer email address before sending this estimate.", status: 400 as const };
 
-      const token = current.publicToken || newPublicToken();
+      const propertyAddress = [current.propertyAddressLine1, current.propertyAddressLine2, current.propertyCity, current.propertyRegion, current.propertyPostalCode].filter(Boolean).join(", ");
+      const attachments = await createEstimateAttachments({
+        companyName: "Solo Stone Services",
+        estimateNumber: current.estimateNumber,
+        customerName: current.customerName,
+        customerEmail: current.customerEmail,
+        propertyAddress,
+        jobTitle: current.jobTitle,
+        scopeSummary: current.scopeSummary,
+        lineItems: current.lineItems,
+        subtotalCents: Number(current.subtotalCents),
+        discountCents: Number(current.discountCents),
+        taxCents: Number(current.taxCents),
+        totalCents: Number(current.totalCents),
+        depositDueCents: Number(current.depositDueCents),
+        fixedPriceStatement: current.fixedPriceStatement,
+        exclusions: current.exclusions,
+        paymentTerms: current.paymentTerms,
+        scheduleTerms: current.scheduleTerms,
+      });
       const emailResult = await sendEstimateApprovalEmail({
         to: current.customerEmail,
         customerName: current.customerName,
@@ -673,9 +707,9 @@ router.post("/estimates/:estimateId/send", requirePrivateAuth, async (req: Reque
         jobTitle: current.jobTitle,
         totalCents: Number(current.totalCents),
         currency: current.currency.trim(),
-        approvalUrl: getApprovalPath(token),
         scopeSummary: current.scopeSummary,
         fixedPriceStatement: current.fixedPriceStatement,
+        attachments,
       });
 
       if (emailResult.rejected?.some((email) => email.toLowerCase() === current.customerEmail!.toLowerCase())
@@ -685,14 +719,12 @@ router.post("/estimates/:estimateId/send", requirePrivateAuth, async (req: Reque
 
       const sentAt = new Date();
       if (current.versionStatus === "draft") {
-        const [updated] = await tx.update(estimateVersions).set({ status: "sent", sentAt, publicToken: token })
+        const [updated] = await tx.update(estimateVersions).set({ status: "sent", sentAt })
           .where(and(eq(estimateVersions.id, current.versionId), eq(estimateVersions.status, "draft")))
           .returning({ id: estimateVersions.id });
         if (!updated) throw new Error("ESTIMATE_SEND_STATE_CHANGED");
         await tx.update(estimates).set({ status: "sent" }).where(eq(estimates.id, current.estimateId));
         await tx.update(jobs).set({ status: "awaiting_approval" }).where(eq(jobs.id, current.jobId));
-      } else if (!current.publicToken) {
-        await tx.update(estimateVersions).set({ publicToken: token }).where(eq(estimateVersions.id, current.versionId));
       }
 
       return {
