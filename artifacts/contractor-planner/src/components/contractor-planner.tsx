@@ -44,9 +44,20 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useEffect, useMemo, useState, type ChangeEvent, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+import {
+  createEstimateRevision,
+  getManagedEstimates,
+  getSavedEstimate,
+  saveEstimateDraft,
+  sendSavedEstimateByEmail,
+  type FixedPriceEstimatePayload,
+  type ManagedEstimate,
+  type SavedEstimate,
+  type EstimateVersionStatus,
+} from '@/lib/estimate-actions';
 
 type BidCategory = 'Handyman' | 'Lawn Care' | 'Landscape';
-type BidStatus = 'draft' | 'approved' | 'denied';
+type BidStatus = EstimateVersionStatus;
 type JobProgress = 'not_started' | 'scheduled' | 'in_progress' | 'complete';
 type PanelId = 'bid' | 'timesheets' | 'morning' | 'site' | 'materials' | 'financials' | 'compliance' | 'clients';
 
@@ -61,9 +72,15 @@ type BidLine = {
 
 type BidDraft = {
   id: string;
+  estimateId?: string;
+  estimateNumber?: string;
+  versionId?: string;
+  versionNumber?: number;
   jobName: string;
   client: string;
+  customerEmail: string;
   address: string;
+  /** Phone/contact remains display-only in this milestone; it is not sent to the estimate API. */
   contact: string;
   siteType: string;
   startDate: string;
@@ -161,34 +178,26 @@ const TABS: { id: PanelId; label: string; icon: typeof Calculator }[] = [
   { id: 'clients', label: 'Clients & EOD', icon: Phone },
 ];
 
-const INITIAL_DRAFT: BidDraft = {
-  id: 'draft-1048',
-  jobName: 'Maple Avenue Exterior Reset',
-  client: 'Elena Torres',
-  address: '418 Maple Avenue, Durham, NC 27701',
-  contact: '(919) 555-0148',
+const createBlankDraft = (overhead = 18): BidDraft => ({
+  id: `draft-${Date.now().toString().slice(-8)}`,
+  jobName: '',
+  client: '',
+  customerEmail: '',
+  address: '',
+  contact: '',
   siteType: 'Single-family home',
-  startDate: '2024-10-19',
+  startDate: '',
   crew: '2 techs · 1 day',
-  scope: 'Refresh the front approach and repair the weathered exterior details before the October open house.',
-  siteNotes: 'Side gate is 36 in. wide. Client has two dogs. Protect stone walkway; haul green waste and debris.',
-  clientNotes: 'Warranty: 1 year on installed plant material. Weather delays may shift the start window.',
-  overhead: 18,
-  lines: [
-    { id: 'line-1', category: 'Handyman', service: 'Fence or gate repair', unit: 'section', qty: 2, rate: 195 },
-    { id: 'line-2', category: 'Lawn Care', service: 'Spring / fall yard cleanup', unit: 'crew hour', qty: 3, rate: 92 },
-    { id: 'line-3', category: 'Landscape', service: 'Native perennial planting', unit: 'plant', qty: 18, rate: 24 },
-  ],
-  readiness: {
-    scope: false,
-    measurements: true,
-    materials: false,
-    start: false,
-  },
+  scope: '',
+  siteNotes: '',
+  clientNotes: '',
+  overhead,
+  lines: [],
+  readiness: { scope: false, measurements: false, materials: false, start: false },
   status: 'draft',
   progress: 'not_started',
   updatedAt: new Date().toISOString(),
-};
+});
 
 const INITIAL_SETTINGS: PlannerSettings = {
   companyName: 'Solo Stone Services',
@@ -244,20 +253,156 @@ function normalizeInvoice(value: Partial<Invoice>): Invoice {
   };
 }
 
-function normalizeDraft(value: Partial<BidDraft>): BidDraft {
+const SERVICE_TYPE_BY_CATEGORY: Record<BidCategory, FixedPriceEstimatePayload['serviceType']> = {
+  Handyman: 'handyman',
+  'Lawn Care': 'lawn_care',
+  Landscape: 'landscaping',
+};
+
+const CATEGORY_BY_SERVICE_TYPE: Record<FixedPriceEstimatePayload['serviceType'], BidCategory> = {
+  handyman: 'Handyman',
+  lawn_care: 'Lawn Care',
+  landscaping: 'Landscape',
+  construction: 'Handyman',
+};
+
+function estimateServiceType(lines: BidLine[]): FixedPriceEstimatePayload['serviceType'] {
+  const counts = lines.reduce<Record<BidCategory, number>>((total, line) => {
+    if (line.qty > 0 && line.rate > 0) total[line.category] += 1;
+    return total;
+  }, { Handyman: 0, 'Lawn Care': 0, Landscape: 0 });
+  const category = (Object.keys(counts) as BidCategory[]).reduce((winner, category) =>
+    counts[category] > counts[winner] ? category : winner, 'Handyman');
+  return SERVICE_TYPE_BY_CATEGORY[category];
+}
+
+function categoryFromDescription(description: string, fallback: BidCategory) {
+  const match = description.match(/^\[(Handyman|Lawn Care|Landscape)\]\s*/);
   return {
-    ...INITIAL_DRAFT,
-    ...value,
-    status: (value.status as string) === 'sent' ? 'draft' : (value.status ?? 'draft'),
-    progress: value.progress ?? 'not_started',
-    readiness: { ...INITIAL_DRAFT.readiness, ...(value.readiness ?? {}) },
-    lines: value.lines ?? [],
+    category: (match?.[1] as BidCategory | undefined) ?? fallback,
+    service: description.replace(/^\[(Handyman|Lawn Care|Landscape)\]\s*/, ''),
   };
 }
 
+function buildEstimatePayload(draft: BidDraft, requireEmail = false): FixedPriceEstimatePayload {
+  const customerName = draft.client.trim();
+  const customerEmail = draft.customerEmail.trim();
+  const propertyAddress = draft.address.trim();
+  const jobTitle = draft.jobName.trim();
+  const scopeSummary = draft.scope.trim();
+  if (!customerName) throw new Error('Add the customer name before saving this estimate.');
+  if (customerEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail)) throw new Error('Enter a valid customer email address.');
+  if (requireEmail && !customerEmail) throw new Error('Add the customer email address before sending this estimate.');
+  if (!propertyAddress) throw new Error('Add the service address before saving this estimate.');
+  if (!jobTitle) throw new Error('Add a job or estimate name before saving this estimate.');
+  if (!scopeSummary) throw new Error('Add a non-empty scope of work before saving this estimate.');
+
+  const pricedLines = draft.lines.filter((line) => line.qty > 0 && Math.round(line.rate * 100) > 0 && line.unit.trim() && line.service.trim());
+  if (!pricedLines.length) throw new Error('Add at least one line with a positive quantity and price before saving this estimate.');
+  const lineItems: FixedPriceEstimatePayload['lineItems'] = pricedLines.map((line) => ({
+    id: line.id,
+    category: 'labor' as const,
+    description: `[${line.category}] ${line.service.trim()}`,
+    quantity: line.qty,
+    unit: line.unit.trim(),
+    unitPriceCents: Math.round(line.rate * 100),
+  }));
+  const directSubtotalCents = lineItems.reduce((sum, line) => sum + Math.round(line.quantity * line.unitPriceCents), 0);
+  if (directSubtotalCents <= 0) throw new Error('At least one priced line must have a positive value before saving this estimate.');
+  const overheadCents = Math.round(directSubtotalCents * (draft.overhead / 100));
+  if (overheadCents > 0) {
+    lineItems.push({
+      id: `overhead-${draft.overhead}`,
+      category: 'other',
+      description: `Overhead & margin (${draft.overhead}%)`,
+      quantity: 1,
+      unit: 'fixed price',
+      unitPriceCents: overheadCents,
+    });
+  }
+
+  return {
+    intent: 'draft',
+    pricingMethod: 'fixed_price',
+    customerName,
+    customerEmail,
+    propertyAddress,
+    addressLine1: propertyAddress,
+    addressLine2: '',
+    city: '',
+    region: '',
+    postalCode: '',
+    accessNotes: draft.siteNotes.trim(),
+    serviceType: estimateServiceType(pricedLines),
+    jobTitle,
+    scopeSummary,
+    exclusions: draft.clientNotes.trim(),
+    assumptions: '',
+    lineItems,
+    discountCents: 0,
+    taxRatePercent: 0,
+    depositType: 'none',
+    depositValue: null,
+    paymentTerms: '',
+    scheduleTerms: '',
+    expirationDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+  };
+}
+
+function savedEstimateToDraft(saved: SavedEstimate, updatedAt = new Date().toISOString()): BidDraft {
+  const overheadItem = saved.draft.lineItems.find((item) => item.category === 'other' && /^Overhead & margin \(([\d.]+)%\)$/.test(item.description));
+  const overheadMatch = overheadItem?.description.match(/^Overhead & margin \(([\d.]+)%\)$/);
+  const fallbackCategory = CATEGORY_BY_SERVICE_TYPE[saved.draft.serviceType];
+  const lines = saved.draft.lineItems
+    .filter((item) => item !== overheadItem)
+    .map((item) => {
+      const parsed = categoryFromDescription(item.description, fallbackCategory);
+      return {
+        id: item.id,
+        category: parsed.category,
+        service: parsed.service || item.description,
+        unit: item.unit,
+        qty: Number(item.quantity),
+        rate: Number(item.unitPriceCents) / 100,
+      };
+    });
+  return {
+    id: saved.estimateId,
+    estimateId: saved.estimateId,
+    estimateNumber: saved.estimateNumber,
+    versionId: saved.versionId,
+    versionNumber: saved.versionNumber,
+    jobName: saved.draft.jobTitle,
+    client: saved.draft.customerName,
+    customerEmail: saved.draft.customerEmail,
+    address: saved.draft.propertyAddress,
+    contact: '',
+    siteType: 'Single-family home',
+    startDate: '',
+    crew: '2 techs · 1 day',
+    scope: saved.draft.scopeSummary,
+    siteNotes: saved.draft.accessNotes || saved.draft.assumptions || '',
+    clientNotes: saved.draft.exclusions || '',
+    overhead: overheadMatch ? Number(overheadMatch[1]) : 0,
+    lines,
+    readiness: { scope: false, measurements: false, materials: false, start: false },
+    status: saved.versionStatus,
+    progress: 'not_started',
+    updatedAt,
+  };
+}
+
+function bidLineTotalCents(line: Pick<BidLine, 'qty' | 'rate'>) {
+  return Math.round(line.qty * Math.round(line.rate * 100));
+}
+
+function calculateDraftSubtotalCents(draft: BidDraft) {
+  return draft.lines.reduce((sum, line) => sum + bidLineTotalCents(line), 0);
+}
+
 function calculateDraftTotal(draft: BidDraft) {
-  const subtotal = draft.lines.reduce((sum, line) => sum + line.qty * line.rate, 0);
-  return subtotal + subtotal * (draft.overhead / 100);
+  const subtotalCents = calculateDraftSubtotalCents(draft);
+  return (subtotalCents + Math.round(subtotalCents * (draft.overhead / 100))) / 100;
 }
 
 function jobProgressLabel(progress: JobProgress) {
@@ -270,11 +415,14 @@ function jobProgressLabel(progress: JobProgress) {
 }
 
 function bidStatusLabel(status: BidStatus) {
-  return { draft: 'Draft', approved: 'Approved', denied: 'Denied' }[status];
+  return {
+    draft: 'Draft', sent: 'Sent', viewed: 'Viewed', accepted: 'Accepted', declined: 'Declined',
+    expired: 'Expired', superseded: 'Superseded', revoked: 'Revoked',
+  }[status];
 }
 
 function bidStatusTone(status: BidStatus) {
-  return status === 'approved' ? 'status-green' : status === 'denied' ? 'status-red' : 'status-orange';
+  return status === 'accepted' ? 'status-green' : status === 'declined' ? 'status-red' : status === 'sent' || status === 'viewed' ? 'status-orange' : 'status-stone';
 }
 
 function safeFileName(value: string) {
@@ -327,7 +475,7 @@ function invoiceHtml(invoice: Invoice, draft: BidDraft, settings: PlannerSetting
   const logo = settings.logoDataUrl ? `<img class="logo" src="${escapeHtml(settings.logoDataUrl)}" alt="Company logo" />` : '';
   const rows = invoice.lines.map((line) => `<tr><td>${escapeHtml(line.service)}<small>${escapeHtml(line.category)} · ${line.qty} ${escapeHtml(line.unit)} × ${money(line.rate)}</small></td><td>${money(line.qty * line.rate)}</td></tr>`).join('');
   const subtotal = invoice.lines.reduce((sum, line) => sum + line.qty * line.rate, 0);
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(invoice.id)}</title><style>body{font-family:Arial,sans-serif;color:#29231f;max-width:800px;margin:40px auto;padding:0 28px}.top{display:flex;justify-content:space-between;border-bottom:3px solid #64743b;padding-bottom:18px}.logo{max-width:120px;max-height:64px}.label{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#64743b;font-weight:bold}.amount{font-size:30px;font-weight:bold}h1{font-size:30px;margin:32px 0 8px}.meta{color:#6f6258;line-height:1.8}table{width:100%;margin-top:28px;border-collapse:collapse}th{background:#eee8df;text-align:left;text-transform:uppercase;font-size:11px}td,th{padding:12px 8px;border-bottom:1px solid #ddd5ca}td:last-child,th:last-child{text-align:right;font-weight:bold}small{display:block;color:#8a7e73;font-size:10px;margin-top:4px}.note{margin-top:32px;padding:16px;background:#f4eee5;color:#6f6258}</style></head><body><div class="top"><div>${logo}<div class="meta"><strong>${escapeHtml(settings.companyName)}</strong><br>${escapeHtml(settings.estimatorName)}</div></div><div style="text-align:right"><div class="label">Invoice</div><div>${escapeHtml(invoice.id)}</div><div class="meta">${new Date(invoice.issuedAt).toLocaleDateString()}</div></div></div><h1>${escapeHtml(invoice.jobName)}</h1><div class="meta">Bill to: ${escapeHtml(invoice.client || 'Client not named')}<br>${escapeHtml(invoice.address || 'Address not provided')}<br>Estimate: ${escapeHtml(draft.id.replace('draft-', 'BID-'))}</div><table><thead><tr><th>Completed estimate work</th><th>Amount</th></tr></thead><tbody>${rows || '<tr><td colspan="2">No priced work on estimate.</td></tr>'}<tr><td>Service subtotal</td><td>${money(subtotal)}</td></tr><tr><td>Overhead & margin (${invoice.overhead}%)</td><td>${money(invoice.amount - subtotal)}</td></tr><tr><td style="font-size:18px;font-weight:bold">Amount due</td><td class="amount">${money(invoice.amount)}</td></tr></tbody></table><div class="note">This invoice was generated from the approved estimate when the job was marked complete.</div></body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(invoice.id)}</title><style>body{font-family:Arial,sans-serif;color:#29231f;max-width:800px;margin:40px auto;padding:0 28px}.top{display:flex;justify-content:space-between;border-bottom:3px solid #64743b;padding-bottom:18px}.logo{max-width:120px;max-height:64px}.label{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#64743b;font-weight:bold}.amount{font-size:30px;font-weight:bold}h1{font-size:30px;margin:32px 0 8px}.meta{color:#6f6258;line-height:1.8}table{width:100%;margin-top:28px;border-collapse:collapse}th{background:#eee8df;text-align:left;text-transform:uppercase;font-size:11px}td,th{padding:12px 8px;border-bottom:1px solid #ddd5ca}td:last-child,th:last-child{text-align:right;font-weight:bold}small{display:block;color:#8a7e73;font-size:10px;margin-top:4px}.note{margin-top:32px;padding:16px;background:#f4eee5;color:#6f6258}</style></head><body><div class="top"><div>${logo}<div class="meta"><strong>${escapeHtml(settings.companyName)}</strong><br>${escapeHtml(settings.estimatorName)}</div></div><div style="text-align:right"><div class="label">Invoice</div><div>${escapeHtml(invoice.id)}</div><div class="meta">${new Date(invoice.issuedAt).toLocaleDateString()}</div></div></div><h1>${escapeHtml(invoice.jobName)}</h1><div class="meta">Bill to: ${escapeHtml(invoice.client || 'Client not named')}<br>${escapeHtml(invoice.address || 'Address not provided')}<br>Estimate: ${escapeHtml(draft.id.replace('draft-', 'BID-'))}</div><table><thead><tr><th>Completed estimate work</th><th>Amount</th></tr></thead><tbody>${rows || '<tr><td colspan="2">No priced work on estimate.</td></tr>'}<tr><td>Service subtotal</td><td>${money(subtotal)}</td></tr><tr><td>Overhead & margin (${invoice.overhead}%)</td><td>${money(invoice.amount - subtotal)}</td></tr><tr><td style="font-size:18px;font-weight:bold">Amount due</td><td class="amount">${money(invoice.amount)}</td></tr></tbody></table><div class="note">This invoice was generated from the accepted estimate when the job was marked complete.</div></body></html>`;
 }
 
 function timesheetHours(entry: TimesheetEntry) {
@@ -545,6 +693,7 @@ function OpsChecklist({ items, prefix }: { items: { label: string; meta?: string
 function OperationsShell({ eyebrow, title, description, children }: { eyebrow: string; title: string; description: string; children: ReactNode }) {
   return (
     <main className="mx-auto max-w-[1600px] p-3 pb-16 md:p-7 md:pb-20">
+      <div role="note" className="mb-5 rounded-sm border-2 border-[#a32e29] bg-[#fdf0ee] px-4 py-3 text-sm text-[#7e2521]"><strong>Prototype preview only.</strong> This panel contains sample/demo content and is not connected to shared business records. Do not use the displayed values for real dispatch, job, or financial decisions.</div>
       <div className="mb-5 max-w-3xl px-1 md:mb-7 md:px-0">
         <div className="label-caps text-[#c2410c]">{eyebrow}</div>
         <h1 className="mt-2 font-display text-4xl font-bold tracking-[-0.05em] text-[#29231f] md:text-6xl">{title}</h1>
@@ -952,26 +1101,26 @@ function BidBuilder({
   setSelectedCategory: Dispatch<SetStateAction<BidCategory>>;
 }) {
   const update = <K extends keyof BidDraft>(key: K, value: BidDraft[K]) =>
-    setDraft((current) => current.status === 'approved' ? current : ({ ...current, [key]: value, updatedAt: new Date().toISOString() }));
+    setDraft((current) => current.status === 'accepted' ? current : ({ ...current, [key]: value, updatedAt: new Date().toISOString() }));
   const addService = (service: { service: string; unit: string; rate: number }) =>
-    setDraft((current) => current.status === 'approved' ? current : ({
+    setDraft((current) => current.status === 'accepted' ? current : ({
       ...current,
       updatedAt: new Date().toISOString(),
       lines: [...current.lines, { id: `line-${Date.now()}-${current.lines.length}`, category: selectedCategory, ...service, qty: 1 }],
     }));
   const patchLine = (id: string, key: 'qty' | 'rate', value: number) =>
-    setDraft((current) => current.status === 'approved' ? current : ({
+    setDraft((current) => current.status === 'accepted' ? current : ({
       ...current,
       updatedAt: new Date().toISOString(),
       lines: current.lines.map((line) => line.id === id ? { ...line, [key]: Math.max(0, Number.isFinite(value) ? value : 0) } : line),
     }));
   const removeLine = (id: string) =>
-    setDraft((current) => current.status === 'approved' ? current : ({ ...current, updatedAt: new Date().toISOString(), lines: current.lines.filter((line) => line.id !== id) }));
+    setDraft((current) => current.status === 'accepted' ? current : ({ ...current, updatedAt: new Date().toISOString(), lines: current.lines.filter((line) => line.id !== id) }));
 
   return (
     <div className="workbook-page workbook-grid rounded-l-md">
       <div className="absolute right-7 top-5 hidden font-mono text-[10px] font-bold tracking-[0.2em] text-[#a39990] md:block">PAGE 13</div>
-      <fieldset disabled={draft.status === 'approved'} className="min-w-0 max-w-2xl border-0 p-0 disabled:cursor-not-allowed">
+      <fieldset disabled={draft.status === 'accepted'} className="min-w-0 max-w-2xl border-0 p-0 disabled:cursor-not-allowed">
         <SectionRule title="Bid Generator" icon={Calculator} accent />
         <div className="mb-5 flex items-start justify-between gap-4">
           <div>
@@ -980,13 +1129,14 @@ function BidBuilder({
           </div>
            <span className={`status-pill ${bidStatusTone(draft.status)}`}>{bidStatusLabel(draft.status)}</span>
         </div>
-        {draft.status === 'approved' && <p className="mb-4 rounded-sm border border-[#a9cfba] bg-[#edf8f0] px-3 py-2 text-xs font-medium text-[#236b4a]">This approved estimate is locked to protect the accepted price. Create a new estimate if the scope or pricing needs to change.</p>}
+        {draft.status === 'accepted' && <p className="mb-4 rounded-sm border border-[#a9cfba] bg-[#edf8f0] px-3 py-2 text-xs font-medium text-[#236b4a]">This accepted estimate is locked to protect the accepted price. Create a new estimate if the scope or pricing needs to change.</p>}
 
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Job / estimate name" value={draft.jobName} onChange={(value) => update('jobName', value)} placeholder="Maple Avenue refresh" />
           <Field label="Client / property owner" value={draft.client} onChange={(value) => update('client', value)} placeholder="Name or company" />
           <Field label="Service address" value={draft.address} onChange={(value) => update('address', value)} placeholder="Street, city, ZIP" />
-          <Field label="Best contact" value={draft.contact} onChange={(value) => update('contact', value)} placeholder="Phone or email" />
+          <Field label="Customer email for estimate delivery" type="email" value={draft.customerEmail} onChange={(value) => update('customerEmail', value)} placeholder="customer@example.com" />
+          <Field label="Best contact / phone (display only)" value={draft.contact} onChange={(value) => update('contact', value)} placeholder="Phone number (not saved with this estimate yet)" />
           <Field label="Target start" type="date" value={draft.startDate} onChange={(value) => update('startDate', value)} />
           <SelectField label="Property type" value={draft.siteType} onChange={(value) => update('siteType', value)} options={['Single-family home', 'Rental / turnover', 'HOA / common area', 'Small commercial', 'Municipal / public space']} />
         </div>
@@ -1060,46 +1210,53 @@ function BidBuilder({
 function EstimateSummary({
   draft,
   settings,
-  invoice,
   setDraft,
   onSave,
-  onApprove,
-  onDeny,
-  onProgressChange,
+  onEmail,
   onPrintEstimate,
   onDownloadEstimate,
-  onPrintInvoice,
-  onDownloadInvoice,
   onOpenDrafts,
+  isSaving,
+  isSending,
 }: {
   draft: BidDraft;
   settings: PlannerSettings;
-  invoice?: Invoice;
   setDraft: Dispatch<SetStateAction<BidDraft>>;
   onSave: () => void;
-  onApprove: () => void;
-  onDeny: () => void;
-  onProgressChange: (progress: JobProgress) => void;
+  onEmail: () => void;
   onPrintEstimate: () => void;
   onDownloadEstimate: () => void;
-  onPrintInvoice: () => void;
-  onDownloadInvoice: () => void;
   onOpenDrafts: () => void;
+  isSaving: boolean;
+  isSending: boolean;
 }) {
-  const subtotal = useMemo(() => draft.lines.reduce((sum, line) => sum + line.qty * line.rate, 0), [draft.lines]);
-  const materials = useMemo(() => draft.lines.reduce((sum, line) => sum + (line.category === 'Landscape' || line.category === 'Lawn Care' ? line.qty * line.rate * 0.35 : line.qty * line.rate * 0.2), 0), [draft.lines]);
+  const subtotalCents = useMemo(() => calculateDraftSubtotalCents(draft), [draft.lines]);
+  const subtotal = subtotalCents / 100;
+  const materials = useMemo(() => Math.round(draft.lines.reduce((sum, line) => sum + bidLineTotalCents(line) / 100 * (line.category === 'Landscape' || line.category === 'Lawn Care' ? 0.35 : 0.2), 0) * 100) / 100, [draft.lines]);
   const labor = Math.max(0, subtotal - materials);
-  const overhead = subtotal * (draft.overhead / 100);
-  const total = subtotal + overhead;
+  const overheadCents = Math.round(subtotalCents * (draft.overhead / 100));
+  const overhead = overheadCents / 100;
+  const total = (subtotalCents + overheadCents) / 100;
   const readinessCount = Object.values(draft.readiness).filter(Boolean).length;
   const categoryTotals = (Object.keys(LIBRARY) as BidCategory[]).map((category) => ({
     category,
-    total: draft.lines.filter((line) => line.category === category).reduce((sum, line) => sum + line.qty * line.rate, 0),
+    total: draft.lines.filter((line) => line.category === category).reduce((sum, line) => sum + bidLineTotalCents(line) / 100, 0),
   }));
+  const isLocked = draft.status === 'accepted';
   const patchSummaryQty = (id: string, qty: number) =>
-    setDraft((current) => current.status === 'approved' ? current : ({ ...current, updatedAt: new Date().toISOString(), lines: current.lines.map((line) => line.id === id ? { ...line, qty: Math.max(0, qty) } : line) }));
+    setDraft((current) => isLocked ? current : ({ ...current, updatedAt: new Date().toISOString(), lines: current.lines.map((line) => line.id === id ? { ...line, qty: Math.max(0, qty) } : line) }));
   const toggleReady = (key: string) =>
-    setDraft((current) => current.status === 'approved' ? current : ({ ...current, readiness: { ...current.readiness, [key]: !current.readiness[key] }, updatedAt: new Date().toISOString() }));
+    setDraft((current) => isLocked ? current : ({ ...current, readiness: { ...current.readiness, [key]: !current.readiness[key] }, updatedAt: new Date().toISOString() }));
+  const deliveryText: Record<BidStatus, ReactNode> = {
+    draft: <>This is a <strong>server draft</strong>. Save it explicitly, then email it to the customer for approval.</>,
+    sent: <>Email sent. The customer can approve or decline from the secure approval link.</>,
+    viewed: <>The customer viewed this estimate. Their response will appear in the estimate inbox after it is recorded.</>,
+    accepted: <><strong className="text-[#236b4a]">Estimate accepted by the customer.</strong> Its fixed price is locked.</>,
+    declined: <><strong className="text-[#a32e29]">Estimate declined by the customer.</strong> Update the scope and save a new revision before resending.</>,
+    expired: <>This estimate has expired. Update it and save a new revision before resending.</>,
+    superseded: <>This version has been superseded by a newer estimate version.</>,
+    revoked: <>This estimate's approval link was revoked.</>,
+  };
 
   return (
     <div className="workbook-page workbook-grid rounded-r-md">
@@ -1114,138 +1271,64 @@ function EstimateSummary({
             </div>
             <h2 data-testid="text-estimate-title" className="font-display text-2xl font-bold tracking-[-0.04em] text-[#29231f]">{draft.jobName || 'Untitled estimate'}</h2>
             <div className="mt-2 flex items-start gap-2 font-mono text-xs text-[#786e66]"><Home size={14} className="mt-0.5 shrink-0" /> <span>{draft.address || 'Add a service address'} · {draft.siteType}</span></div>
-            <div className="mt-1 flex items-start gap-2 text-xs text-[#786e66]"><Phone size={14} className="mt-0.5 shrink-0" /> <span>{draft.client || 'Client not named'} {draft.contact && `· ${draft.contact}`}</span></div>
+            <div className="mt-1 flex items-start gap-2 text-xs text-[#786e66]"><Phone size={14} className="mt-0.5 shrink-0" /> <span>{draft.client || 'Client not named'} {draft.customerEmail && `· ${draft.customerEmail}`}{draft.contact && ` · ${draft.contact}`}</span></div>
           </div>
           <div data-testid="text-bid-total" className="shrink-0 rounded-sm border-2 border-[#c2410c] px-3 py-2 text-right">
-            <div className="font-mono text-[10px] font-bold uppercase tracking-widest text-[#c2410c]">Bid total</div>
+            <div className="font-mono text-[10px] font-bold uppercase tracking-widest text-[#c2410c]">Fixed job price</div>
             <div className="font-display text-2xl font-bold text-[#29231f]">{money(total)}</div>
           </div>
         </div>
 
         <div className="mt-6 grid grid-cols-3 gap-2">
-          {categoryTotals.map((item) => (
-            <div data-testid={`text-category-total-${item.category.toLowerCase().replace(' ', '-')}`} key={item.category} className="rounded-sm border border-[#d3cbc0] bg-white/60 p-2.5">
-              <div className="truncate text-[10px] font-bold uppercase tracking-wider text-[#786e66]">{item.category}</div>
-              <div className="mt-1 font-mono text-sm font-bold text-[#332b25]">{money(item.total)}</div>
-            </div>
-          ))}
+          {categoryTotals.map((item) => <div data-testid={`text-category-total-${item.category.toLowerCase().replace(' ', '-')}`} key={item.category} className="rounded-sm border border-[#d3cbc0] bg-white/60 p-2.5"><div className="truncate text-[10px] font-bold uppercase tracking-wider text-[#786e66]">{item.category}</div><div className="mt-1 font-mono text-sm font-bold text-[#332b25]">{money(item.total)}</div></div>)}
         </div>
-        <div className={`mt-4 flex flex-col gap-3 rounded-sm border p-3 sm:flex-row sm:items-center sm:justify-between ${draft.status === 'approved' ? 'border-[#a9cfba] bg-[#edf8f0]' : draft.status === 'denied' ? 'border-[#e6b9b4] bg-[#fdf0ee]' : 'border-[#d3cbc0] bg-white/55'}`}>
-          <div className="flex items-start gap-2 text-sm">
-            {draft.status === 'approved' ? <CheckCircle2 className="mt-0.5 shrink-0 text-[#236b4a]" size={18} /> : draft.status === 'denied' ? <XCircle className="mt-0.5 shrink-0 text-[#a32e29]" size={18} /> : <FileText className="mt-0.5 shrink-0 text-[#c2410c]" size={18} />}
-            <span>{draft.status === 'approved' ? <><strong className="text-[#236b4a]">Bid approved.</strong> Schedule this job next.</> : draft.status === 'denied' ? <><strong className="text-[#a32e29]">Bid denied.</strong> Revise the estimate before resubmitting.</> : <>Choose <strong>Approve bid</strong> or <strong>Deny bid</strong> when the client decision is known.</>}</span>
-          </div>
-          <label className="flex shrink-0 items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#786e66]">Job progress<select data-testid="select-job-progress" value={draft.progress} onChange={(event) => onProgressChange(event.target.value as JobProgress)} className="planner-input rounded-sm px-2 py-1.5 text-xs normal-case tracking-normal"><option value="not_started">Not started</option><option value="scheduled" disabled={draft.status !== 'approved'}>Scheduled</option><option value="in_progress" disabled={draft.status !== 'approved'}>In progress</option><option value="complete" disabled={draft.status !== 'approved'}>Complete</option></select></label>
+        <div className={`mt-4 rounded-sm border p-3 text-sm ${draft.status === 'accepted' ? 'border-[#a9cfba] bg-[#edf8f0]' : draft.status === 'declined' ? 'border-[#e6b9b4] bg-[#fdf0ee]' : 'border-[#d3cbc0] bg-white/55'}`}>
+          <div className="flex items-start gap-2">{draft.status === 'accepted' ? <CheckCircle2 className="mt-0.5 shrink-0 text-[#236b4a]" size={18} /> : draft.status === 'declined' ? <XCircle className="mt-0.5 shrink-0 text-[#a32e29]" size={18} /> : <FileText className="mt-0.5 shrink-0 text-[#c2410c]" size={18} />}<span>{deliveryText[draft.status]}</span></div>
+          {['sent', 'viewed', 'declined', 'expired', 'superseded'].includes(draft.status) && <p className="mt-2 border-t border-[#d3cbc0] pt-2 font-mono text-[10px] uppercase tracking-wide text-[#786e66]">Saving an edited sent estimate creates a new draft version; it never overwrites the sent version.</p>}
         </div>
 
         <SectionRule title="Scope Pricing" icon={Receipt} />
-        {draft.lines.length === 0 ? (
-          <div data-testid="empty-summary-lines" className="rounded-sm border border-dashed border-[#a99c90] bg-[#e9e3d9]/55 p-6 text-center text-sm text-[#786e66]">No services priced yet. Add a service from the library on the left.</div>
-        ) : (
-          <div className="overflow-hidden rounded-sm border border-[#d3cbc0] bg-white/70">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-[#e7e0d6] font-mono uppercase tracking-wider text-[#786e66]">
-                <tr><th className="px-3 py-2">Service</th><th className="px-2 py-2 text-right">Qty</th><th className="px-2 py-2 text-right">Rate</th><th className="px-3 py-2 text-right">Amount</th></tr>
-              </thead>
-              <tbody className="divide-y divide-[#e1d9ce]">
-                {draft.lines.map((line) => (
-                  <tr data-testid={`row-summary-line-${line.id}`} key={line.id}>
-                    <td className="px-3 py-2.5 font-bold text-[#41372f]"><span className="block">{line.service}</span><span className="font-mono text-[10px] font-normal uppercase text-[#a39990]">{line.category} · {line.unit}</span></td>
-                    <td className="px-2 py-2.5 text-right"><input data-testid={`input-summary-quantity-${line.id}`} aria-label={`Summary quantity for ${line.service}`} type="number" min="0" step="0.25" value={line.qty} disabled={draft.status === 'approved'} onChange={(event) => patchSummaryQty(line.id, Number(event.target.value))} className="planner-input w-12 rounded-sm px-1 py-1 text-right font-mono text-xs" /></td>
-                    <td className="px-2 py-2.5 text-right font-mono">{money(line.rate)}</td>
-                    <td className="px-3 py-2.5 text-right font-mono font-bold">{money(line.qty * line.rate)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+        {draft.lines.length === 0 ? <div data-testid="empty-summary-lines" className="rounded-sm border border-dashed border-[#a99c90] bg-[#e9e3d9]/55 p-6 text-center text-sm text-[#786e66]">No services priced yet. Add a service from the library on the left.</div> : <div className="overflow-hidden rounded-sm border border-[#d3cbc0] bg-white/70"><table className="w-full text-left text-xs"><thead className="bg-[#e7e0d6] font-mono uppercase tracking-wider text-[#786e66]"><tr><th className="px-3 py-2">Service</th><th className="px-2 py-2 text-right">Qty</th><th className="px-2 py-2 text-right">Rate</th><th className="px-3 py-2 text-right">Amount</th></tr></thead><tbody className="divide-y divide-[#e1d9ce]">{draft.lines.map((line) => <tr data-testid={`row-summary-line-${line.id}`} key={line.id}><td className="px-3 py-2.5 font-bold text-[#41372f]"><span className="block">{line.service}</span><span className="font-mono text-[10px] font-normal uppercase text-[#a39990]">{line.category} · {line.unit}</span></td><td className="px-2 py-2.5 text-right"><input data-testid={`input-summary-quantity-${line.id}`} aria-label={`Summary quantity for ${line.service}`} type="number" min="0" step="0.25" value={line.qty} disabled={isLocked} onChange={(event) => patchSummaryQty(line.id, Number(event.target.value))} className="planner-input w-12 rounded-sm px-1 py-1 text-right font-mono text-xs" /></td><td className="px-2 py-2.5 text-right font-mono">{money(line.rate)}</td><td className="px-3 py-2.5 text-right font-mono font-bold">{money(line.qty * line.rate)}</td></tr>)}{overhead > 0 && <tr className="bg-[#fff4e7]/70"><td className="px-3 py-2.5 font-bold text-[#41372f]"><span className="block">Overhead &amp; margin ({draft.overhead}%)</span><span className="font-mono text-[10px] font-normal uppercase text-[#a39990]">Other · fixed price item</span></td><td className="px-2 py-2.5 text-right font-mono">1</td><td className="px-2 py-2.5 text-right font-mono">{money(overhead)}</td><td className="px-3 py-2.5 text-right font-mono font-bold">{money(overhead)}</td></tr>}</tbody></table></div>}
 
-        <div className="mt-5 rounded-sm border border-[#d3cbc0] bg-[#e9e3d9]/70 p-4">
-          <div className="space-y-2 font-mono text-sm">
-            <div className="flex justify-between"><span className="text-[#786e66]">Labor & service subtotal</span><span>{money(labor)}</span></div>
-            <div className="flex justify-between"><span className="text-[#786e66]">Materials / consumables allowance</span><span>{money(materials)}</span></div>
-            <div className="flex justify-between border-t border-[#c9c0b5] pt-2 font-bold"><span>Direct cost subtotal</span><span>{money(subtotal)}</span></div>
-            <div className="flex items-center justify-between"><label className="flex items-center gap-2 text-[#786e66]">Overhead & margin <select data-testid="select-overhead" value={draft.overhead} disabled={draft.status === 'approved'} onChange={(event) => setDraft((current) => current.status === 'approved' ? current : ({ ...current, overhead: Number(event.target.value), updatedAt: new Date().toISOString() }))} className="planner-input rounded-sm px-1.5 py-1 text-xs"><option value={10}>10%</option><option value={15}>15%</option><option value={18}>18%</option><option value={22}>22%</option><option value={25}>25%</option></select></label><span>{money(overhead)}</span></div>
-            <div className="flex justify-between border-t-2 border-[#332b25] pt-2 font-display text-base font-bold text-[#29231f]"><span>CLIENT PRICE</span><span data-testid="text-client-price">{money(total)}</span></div>
-          </div>
-        </div>
+        <div className="mt-5 rounded-sm border border-[#d3cbc0] bg-[#e9e3d9]/70 p-4"><div className="space-y-2 font-mono text-sm"><div className="flex justify-between"><span className="text-[#786e66]">Labor &amp; service subtotal</span><span>{money(labor)}</span></div><div className="flex justify-between"><span className="text-[#786e66]">Materials / consumables allowance</span><span>{money(materials)}</span></div><div className="flex justify-between border-t border-[#c9c0b5] pt-2 font-bold"><span>Direct cost subtotal</span><span>{money(subtotal)}</span></div><div className="flex items-center justify-between"><label className="flex items-center gap-2 text-[#786e66]">Overhead &amp; margin <select data-testid="select-overhead" value={draft.overhead} disabled={isLocked} onChange={(event) => setDraft((current) => isLocked ? current : ({ ...current, overhead: Number(event.target.value), updatedAt: new Date().toISOString() }))} className="planner-input rounded-sm px-1.5 py-1 text-xs"><option value={10}>10%</option><option value={15}>15%</option><option value={18}>18%</option><option value={22}>22%</option><option value={25}>25%</option></select></label><span>{money(overhead)}</span></div><div className="flex justify-between border-t-2 border-[#332b25] pt-2 font-display text-base font-bold text-[#29231f]"><span>CLIENT PRICE</span><span data-testid="text-client-price">{money(total)}</span></div></div></div>
 
         <SectionRule title={`Bid Readiness · ${readinessCount}/4`} icon={ShieldCheck} />
-        <div className="grid gap-1 sm:grid-cols-2">
-          <CheckItem id="scope" label="Scope and exclusions reviewed" checked={!!draft.readiness.scope} disabled={draft.status === 'approved'} onChange={() => toggleReady('scope')} />
-          <CheckItem id="measurements" label="Measurements / quantities verified" checked={!!draft.readiness.measurements} disabled={draft.status === 'approved'} onChange={() => toggleReady('measurements')} />
-          <CheckItem id="materials" label="Material allowance confirmed" checked={!!draft.readiness.materials} disabled={draft.status === 'approved'} onChange={() => toggleReady('materials')} />
-          <CheckItem id="start" label="Start window agreed with client" checked={!!draft.readiness.start} disabled={draft.status === 'approved'} onChange={() => toggleReady('start')} />
-        </div>
+        <div className="grid gap-1 sm:grid-cols-2"><CheckItem id="scope" label="Scope and exclusions reviewed" checked={!!draft.readiness.scope} disabled={isLocked} onChange={() => toggleReady('scope')} /><CheckItem id="measurements" label="Measurements / quantities verified" checked={!!draft.readiness.measurements} disabled={isLocked} onChange={() => toggleReady('measurements')} /><CheckItem id="materials" label="Material allowance confirmed" checked={!!draft.readiness.materials} disabled={isLocked} onChange={() => toggleReady('materials')} /><CheckItem id="start" label="Start window agreed with client" checked={!!draft.readiness.start} disabled={isLocked} onChange={() => toggleReady('start')} /></div>
 
-        <div className="mt-5 rounded-sm border border-[#d3cbc0] bg-white/55 p-3">
-          <div className="mb-2 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#5d5148]"><FileText size={14} className="text-[#c2410c]" /> Client-facing notes</div>
-          <textarea data-testid="textarea-client-facing-notes" value={draft.clientNotes} disabled={draft.status === 'approved'} onChange={(event) => setDraft((current) => current.status === 'approved' ? current : ({ ...current, clientNotes: event.target.value, updatedAt: new Date().toISOString() }))} rows={3} placeholder="Warranty, exclusions, disposal, irrigation or plant guarantee details…" className="planner-input w-full resize-none rounded-sm px-2.5 py-2 text-xs leading-relaxed" />
-        </div>
+        <div className="mt-5 rounded-sm border border-[#d3cbc0] bg-white/55 p-3"><div className="mb-2 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#5d5148]"><FileText size={14} className="text-[#c2410c]" /> Client-facing notes</div><textarea data-testid="textarea-client-facing-notes" value={draft.clientNotes} disabled={isLocked} onChange={(event) => setDraft((current) => isLocked ? current : ({ ...current, clientNotes: event.target.value, updatedAt: new Date().toISOString() }))} rows={3} placeholder="Warranty, exclusions, disposal, irrigation or plant guarantee details…" className="planner-input w-full resize-none rounded-sm px-2.5 py-2 text-xs leading-relaxed" /></div>
 
-        {draft.progress === 'complete' && invoice && (
-          <div data-testid="card-generated-invoice" className="mt-5 rounded-sm border-2 border-[#236b4a] bg-[#edf8f0] p-4">
-            <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-              <div><div className="label-caps text-[#236b4a]">Invoice generated from estimate</div><div className="mt-1 font-display text-xl font-bold text-[#29231f]">{invoice.id} · {money(invoice.amount)}</div><div className="mt-1 text-xs text-[#5d5148]">Job complete · Ready to download or print for billing.</div></div>
-              <div className="flex gap-2 print-hide"><button data-testid="button-print-invoice" type="button" onClick={onPrintInvoice} className="action-secondary"><Printer size={14} /> Print</button><button data-testid="button-download-invoice" type="button" onClick={onDownloadInvoice} className="action-primary"><Download size={14} /> Download</button></div>
-            </div>
-          </div>
-        )}
-
-        <div className="print-hide mt-5 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-          <button data-testid="button-open-drafts" type="button" onClick={onOpenDrafts} className="action-secondary"><ArrowDownToLine size={15} /> Open drafts</button>
-          <button data-testid="button-save-draft" type="button" onClick={onSave} className="action-secondary"><Save size={15} /> Save draft</button>
-          <button data-testid="button-print-estimate" type="button" onClick={onPrintEstimate} className="action-secondary"><Printer size={15} /> Print estimate</button>
-          <button data-testid="button-download-estimate" type="button" onClick={onDownloadEstimate} className="action-secondary"><Download size={15} /> Download estimate · HTML</button>
-          <button data-testid="button-approve-bid" type="button" disabled={draft.status === 'approved'} onClick={onApprove} className={draft.status === 'approved' ? 'action-secondary' : 'action-primary'}><CheckCircle2 size={15} /> {draft.status === 'approved' ? 'Bid approved' : 'Approve bid'}</button>
-          <button data-testid="button-deny-bid" type="button" disabled={draft.status === 'approved'} onClick={onDeny} className="action-secondary !border-[#b42318] !text-[#a32e29] disabled:cursor-not-allowed disabled:opacity-50"><XCircle size={15} /> {draft.status === 'denied' ? 'Bid denied' : 'Deny bid'}</button>
-        </div>
-        <div className="mt-3 text-center font-mono text-[10px] uppercase tracking-widest text-[#a39990]">Estimate #{draft.id.replace('draft-', 'BID-')} · Valid for 30 days · Tax not included</div>
+        <div className="print-hide mt-5 grid gap-2 sm:grid-cols-2 lg:grid-cols-4"><button data-testid="button-open-drafts" type="button" onClick={onOpenDrafts} className="action-secondary"><ArrowDownToLine size={15} /> Estimate inbox</button><button data-testid="button-save-draft" type="button" disabled={isLocked || isSaving || isSending} onClick={onSave} className="action-secondary disabled:cursor-not-allowed disabled:opacity-50"><Save size={15} /> {isSaving ? 'Saving…' : 'Save draft'}</button><button data-testid="button-send-estimate" type="button" disabled={isLocked || isSaving || isSending} onClick={onEmail} className="action-primary disabled:cursor-not-allowed disabled:opacity-50"><FileText size={15} /> {isSending ? 'Emailing…' : 'Email estimate'}</button><button data-testid="button-print-estimate" type="button" onClick={onPrintEstimate} className="action-secondary"><Printer size={15} /> Print estimate</button><button data-testid="button-download-estimate" type="button" onClick={onDownloadEstimate} className="action-secondary sm:col-span-2 lg:col-span-4"><Download size={15} /> Download estimate · HTML</button></div>
+        <div className="mt-3 text-center font-mono text-[10px] uppercase tracking-widest text-[#a39990]">{draft.estimateNumber ? `Estimate ${draft.estimateNumber}` : 'Unsaved estimate'} · Fixed price · Tax not included</div>
       </div>
     </div>
   );
 }
 
 function DraftDrawer({
-  drafts,
+  estimates,
   currentId,
+  isLoading,
+  error,
   onClose,
   onOpen,
-  onDelete,
   onNew,
 }: {
-  drafts: BidDraft[];
+  estimates: ManagedEstimate[];
   currentId: string;
+  isLoading: boolean;
+  error: string;
   onClose: () => void;
-  onOpen: (draft: BidDraft) => void;
-  onDelete: (id: string) => void;
+  onOpen: (estimateId: string) => void;
   onNew: () => void;
 }) {
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-[#29231f]/30" onClick={onClose}>
       <aside className="h-full w-full max-w-md overflow-y-auto bg-[#f4eee5] p-5 shadow-2xl" onClick={(event) => event.stopPropagation()}>
-        <div className="flex items-center justify-between border-b border-[#d3cbc0] pb-4">
-          <div><div className="label-caps text-[#c2410c]">Local workbook</div><h2 className="mt-1 font-display text-2xl font-bold text-[#29231f]">Saved drafts</h2></div>
-          <button data-testid="button-close-drafts" type="button" onClick={onClose} className="icon-button"><X size={18} /></button>
-        </div>
+        <div className="flex items-center justify-between border-b border-[#d3cbc0] pb-4"><div><div className="label-caps text-[#c2410c]">Server-backed workspace</div><h2 className="mt-1 font-display text-2xl font-bold text-[#29231f]">Estimate inbox</h2></div><button data-testid="button-close-drafts" type="button" onClick={onClose} className="icon-button"><X size={18} /></button></div>
+        <p className="mt-3 text-sm text-[#786e66]">Saved drafts and customer responses are loaded from the estimate API.</p>
         <button data-testid="button-new-estimate" type="button" onClick={onNew} className="action-primary mt-5 w-full"><Plus size={16} /> New estimate</button>
-        <div className="mt-5 space-y-2">
-          {drafts.length === 0 ? (
-            <div data-testid="empty-saved-drafts" className="rounded-sm border border-dashed border-[#a99c90] p-6 text-center text-sm text-[#786e66]">Saved estimates will appear here.</div>
-          ) : drafts.map((item) => (
-            <div data-testid={`card-saved-draft-${item.id}`} key={item.id} className={`rounded-sm border bg-white/65 p-3 ${currentId === item.id ? 'border-[#c2410c]' : 'border-[#d3cbc0]'}`}>
-              <div className="flex items-start justify-between gap-3">
-                <button data-testid={`button-reopen-draft-${item.id}`} type="button" onClick={() => onOpen(item)} className="min-w-0 flex-1 text-left">
-                  <div className="truncate font-display text-base font-bold text-[#332b25]">{item.jobName || 'Untitled estimate'}</div>
-                  <div className="mt-1 truncate text-sm text-[#786e66]">{item.client || 'Client not named'}</div>
-            <div className="mt-2 font-mono text-[10px] uppercase tracking-wide text-[#a39990]">{bidStatusLabel(item.status)} · {jobProgressLabel(item.progress)} · {new Date(item.updatedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</div>
-                </button>
-                <button data-testid={`button-delete-draft-${item.id}`} type="button" aria-label={`Delete ${item.jobName || 'draft'}`} onClick={() => onDelete(item.id)} className="icon-button text-[#8e8176] hover:text-[#b42318]"><Trash2 size={16} /></button>
-              </div>
-            </div>
-          ))}
-        </div>
+        {error && <p role="alert" className="mt-4 rounded-sm border border-[#e6b9b4] bg-[#fdf0ee] p-3 text-sm text-[#a32e29]">{error} No estimate data is stored in this browser.</p>}
+        <div className="mt-5 space-y-2">{isLoading ? <div className="rounded-sm border border-dashed border-[#a99c90] p-6 text-center text-sm text-[#786e66]">Loading estimate inbox…</div> : estimates.length === 0 ? <div data-testid="empty-saved-drafts" className="rounded-sm border border-dashed border-[#a99c90] p-6 text-center text-sm text-[#786e66]">No server estimates yet. Start a new estimate and save it explicitly.</div> : estimates.map((item) => <div data-testid={`card-saved-draft-${item.estimateId}`} key={item.estimateId} className={`rounded-sm border bg-white/65 p-3 ${currentId === item.estimateId ? 'border-[#c2410c]' : 'border-[#d3cbc0]'}`}><button data-testid={`button-reopen-draft-${item.estimateId}`} type="button" onClick={() => onOpen(item.estimateId)} className="min-w-0 w-full text-left"><div className="flex items-start justify-between gap-3"><div className="min-w-0"><div className="truncate font-display text-base font-bold text-[#332b25]">{item.jobTitle || 'Untitled estimate'}</div><div className="mt-1 truncate text-sm text-[#786e66]">{item.customerName || 'Client not named'}</div></div><span className={`status-pill ${bidStatusTone(item.versionStatus)}`}>{bidStatusLabel(item.versionStatus)}</span></div><div className="mt-2 flex justify-between font-mono text-[10px] uppercase tracking-wide text-[#a39990]"><span>{item.estimateNumber} · V{item.versionNumber}</span><span>{money(item.totalCents / 100)}</span></div><div className="mt-1 font-mono text-[10px] uppercase tracking-wide text-[#a39990]">Updated {new Date(item.updatedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</div></button></div>)}</div>
       </aside>
     </div>
   );
@@ -1259,202 +1342,160 @@ export function ContractorPlanner() {
   const [toast, setToast] = useState('');
   const [settings, setSettings] = useState<PlannerSettings>(readPlannerSettings);
   const [selectedCategory, setSelectedCategory] = useState<BidCategory>(() => readStorage('contractor-planner-category', 'Handyman'));
-  const [draft, setDraft] = useState<BidDraft>(() => normalizeDraft(readStorage('contractor-planner-current', INITIAL_DRAFT)));
-  const [savedDrafts, setSavedDrafts] = useState<BidDraft[]>(() => readStorage<Partial<BidDraft>[]>('contractor-planner-drafts', [INITIAL_DRAFT]).map(normalizeDraft));
+  const [draft, setDraft] = useState<BidDraft>(() => createBlankDraft(INITIAL_SETTINGS.defaultOverhead));
+  const [managedEstimates, setManagedEstimates] = useState<ManagedEstimate[]>([]);
+  const [estimateError, setEstimateError] = useState('');
+  const [isEstimateLoading, setIsEstimateLoading] = useState(true);
+  const [isSavingEstimate, setIsSavingEstimate] = useState(false);
+  const [isSendingEstimate, setIsSendingEstimate] = useState(false);
   const [timesheets, setTimesheets] = useState<TimesheetEntry[]>(() => readStorage('contractor-planner-timesheets', INITIAL_TIMESHEETS));
   const [invoices, setInvoices] = useState<Invoice[]>(() => readStorage<Partial<Invoice>[]>('contractor-planner-invoices', []).map(normalizeInvoice));
 
-  useEffect(() => {
-    window.localStorage.setItem('contractor-planner-current', JSON.stringify(draft));
-  }, [draft]);
-  useEffect(() => {
-    window.localStorage.setItem('contractor-planner-drafts', JSON.stringify(savedDrafts));
-  }, [savedDrafts]);
-  useEffect(() => {
-    window.localStorage.setItem('contractor-planner-settings', JSON.stringify(settings));
-  }, [settings]);
-  useEffect(() => {
-    window.localStorage.setItem('contractor-planner-category', JSON.stringify(selectedCategory));
-  }, [selectedCategory]);
-  useEffect(() => {
-    window.localStorage.setItem('contractor-planner-timesheets', JSON.stringify(timesheets));
-  }, [timesheets]);
-  useEffect(() => {
-    window.localStorage.setItem('contractor-planner-invoices', JSON.stringify(invoices));
-  }, [invoices]);
-  useEffect(() => {
-    if (!toast) return;
-    const timer = window.setTimeout(() => setToast(''), 3200);
-    return () => window.clearTimeout(timer);
-  }, [toast]);
+  const refreshEstimateInbox = async () => {
+    const estimates = await getManagedEstimates();
+    setManagedEstimates(estimates);
+    setEstimateError('');
+    return estimates;
+  };
 
-  const syncDraft = (updated: BidDraft) => {
-    setDraft(updated);
-    setSavedDrafts((current) => [updated, ...current.filter((item) => item.id !== updated.id)]);
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      try {
+        const estimates = await getManagedEstimates();
+        if (!active) return;
+        setManagedEstimates(estimates);
+        setEstimateError('');
+        if (estimates[0]) {
+          const saved = await getSavedEstimate(estimates[0].estimateId);
+          if (active) setDraft(savedEstimateToDraft(saved, estimates[0].updatedAt));
+        } else {
+          setDraft(createBlankDraft(INITIAL_SETTINGS.defaultOverhead));
+        }
+      } catch (error) {
+        if (!active) return;
+        const message = error instanceof Error ? error.message : 'Could not load estimates from the server.';
+        setEstimateError(`Could not load estimates from the server: ${message}`);
+      } finally {
+        if (active) setIsEstimateLoading(false);
+      }
+    };
+    void load();
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => { window.localStorage.setItem('contractor-planner-settings', JSON.stringify(settings)); }, [settings]);
+  useEffect(() => { window.localStorage.setItem('contractor-planner-category', JSON.stringify(selectedCategory)); }, [selectedCategory]);
+  useEffect(() => { window.localStorage.setItem('contractor-planner-timesheets', JSON.stringify(timesheets)); }, [timesheets]);
+  useEffect(() => { window.localStorage.setItem('contractor-planner-invoices', JSON.stringify(invoices)); }, [invoices]);
+  useEffect(() => { if (!toast) return; const timer = window.setTimeout(() => setToast(''), 4200); return () => window.clearTimeout(timer); }, [toast]);
+
+  const persistDraft = async (requireEmail = false) => {
+    if (draft.status === 'accepted') throw new Error('This accepted estimate is locked. Use a fixed-price change order for additional work.');
+    const payload = buildEstimatePayload(draft, requireEmail);
+    const result = draft.estimateId
+      ? draft.status === 'draft'
+        ? await saveEstimateDraft(payload, draft.estimateId)
+        : await createEstimateRevision(draft.estimateId, payload)
+      : await saveEstimateDraft(payload);
+    setDraft((current) => ({ ...current, id: result.estimateId, estimateId: result.estimateId, estimateNumber: result.estimateNumber, versionId: result.versionId, versionNumber: result.versionNumber ?? current.versionNumber, status: 'draft', updatedAt: new Date().toISOString() }));
+    return result;
   };
-  const saveDraft = () => {
-    const saved = { ...draft, updatedAt: new Date().toISOString() };
-    syncDraft(saved);
-    setToast('Estimate saved to this browser');
-  };
-  const approveBid = () => {
-    syncDraft({ ...draft, status: 'approved', updatedAt: new Date().toISOString() });
-    setToast(`Bid approved — schedule ${draft.jobName || 'this job'} next`);
-  };
-  const denyBid = () => {
-    syncDraft({ ...draft, status: 'denied', updatedAt: new Date().toISOString() });
-    setToast('Bid marked denied — revise before resubmitting');
-  };
-  const updateProgress = (progress: JobProgress) => {
-    if (progress !== 'not_started' && draft.status !== 'approved') {
-      setToast('Approve the bid before scheduling or progressing the job');
-      return;
+
+  const saveDraft = async () => {
+    setIsSavingEstimate(true);
+    try {
+      const result = await persistDraft();
+      setToast(`Draft ${result.estimateNumber} saved to the estimate database`);
+      try {
+        await refreshEstimateInbox();
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Could not refresh the estimate inbox.';
+        setEstimateError(`Draft ${result.estimateNumber} was saved, but the estimate inbox could not refresh: ${message}`);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not save this estimate.';
+      setEstimateError(`Estimate was not saved: ${message}`);
+      setToast(`Estimate not saved: ${message}`);
+    } finally {
+      setIsSavingEstimate(false);
     }
-    const updated = { ...draft, progress, updatedAt: new Date().toISOString() };
-    syncDraft(updated);
-    if (progress === 'complete') {
-      const invoice: Invoice = { id: `INV-${updated.id.replace('draft-', '')}`, estimateId: updated.id, jobName: updated.jobName || 'Untitled job', client: updated.client, address: updated.address, amount: calculateDraftTotal(updated), overhead: updated.overhead, lines: updated.lines.map((line) => ({ ...line })), issuedAt: new Date().toISOString(), status: 'ready' };
-      setInvoices((current) => [invoice, ...current.filter((item) => item.estimateId !== updated.id)]);
-      setToast(`Job complete — ${invoice.id} generated from estimate`);
-    } else {
-      setToast(`Job progress updated: ${jobProgressLabel(progress)}`);
+  };
+
+  const emailEstimate = async () => {
+    setIsSendingEstimate(true);
+    try {
+      const saved = await persistDraft(true);
+      const sent = await sendSavedEstimateByEmail(saved.estimateId);
+      setDraft((current) => ({ ...current, status: 'sent', updatedAt: sent.sentAt }));
+      setToast(`Estimate emailed to ${sent.sentTo}`);
+      try {
+        await refreshEstimateInbox();
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Could not refresh the estimate inbox.';
+        setEstimateError(`Estimate was emailed to ${sent.sentTo}, but the estimate inbox could not refresh: ${message}`);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not email this estimate.';
+      setEstimateError(`Estimate was not emailed: ${message}`);
+      setToast(`Estimate not emailed: ${message}`);
+    } finally {
+      setIsSendingEstimate(false);
     }
   };
-  const openDraft = (item: BidDraft) => {
-    setDraft(normalizeDraft(item));
-    setDraftDrawer(false);
-    setActivePanel('bid');
-    setToast(`Reopened ${item.jobName || 'saved estimate'}`);
+
+  const openEstimate = async (estimateId: string) => {
+    setIsEstimateLoading(true);
+    try {
+      const saved = await getSavedEstimate(estimateId);
+      const listed = managedEstimates.find((item) => item.estimateId === estimateId);
+      setDraft(savedEstimateToDraft(saved, listed?.updatedAt));
+      setEstimateError('');
+      setDraftDrawer(false);
+      setActivePanel('bid');
+      setToast(`Opened ${saved.estimateNumber}`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not load this estimate.';
+      setEstimateError(`Could not load this estimate from the server: ${message}`);
+      setToast(`Could not open estimate: ${message}`);
+    } finally {
+      setIsEstimateLoading(false);
+    }
   };
+
   const newEstimate = () => {
-    const fresh: BidDraft = { ...INITIAL_DRAFT, id: `draft-${Date.now().toString().slice(-6)}`, jobName: '', client: '', address: '', contact: '', scope: '', siteNotes: '', clientNotes: '', overhead: settings.defaultOverhead, lines: [], readiness: { scope: false, measurements: false, materials: false, start: false }, status: 'draft', progress: 'not_started', updatedAt: new Date().toISOString() };
-    setDraft(fresh);
+    setDraft(createBlankDraft(settings.defaultOverhead));
     setDraftDrawer(false);
     setActivePanel('bid');
-    setToast('New estimate started');
+    setToast('New estimate started. It will not be stored until you choose Save draft.');
   };
-  const deleteDraft = (id: string) => {
-    setSavedDrafts((current) => current.filter((item) => item.id !== id));
-    setInvoices((current) => current.filter((invoice) => invoice.estimateId !== id));
-    if (draft.id === id) setToast('Saved estimate and invoice removed');
-  };
-  const printDocument = (target: 'estimate' | 'timesheets' | 'invoice' | 'page') => {
-    document.body.dataset.printTarget = target;
-    window.print();
-    window.setTimeout(() => { delete document.body.dataset.printTarget; }, 500);
-  };
-  const downloadEstimate = async () => {
-    const html = await inlineLogoForDownload(estimateHtml(draft, settings), settings.logoDataUrl);
-    downloadText(`${safeFileName(draft.jobName)}-estimate.html`, html, 'text/html');
-    setToast('Estimate download started');
-  };
+  const printDocument = (target: 'estimate' | 'timesheets' | 'invoice' | 'page') => { document.body.dataset.printTarget = target; window.print(); window.setTimeout(() => { delete document.body.dataset.printTarget; }, 500); };
+  const downloadEstimate = async () => { const html = await inlineLogoForDownload(estimateHtml(draft, settings), settings.logoDataUrl); downloadText(`${safeFileName(draft.jobName)}-estimate.html`, html, 'text/html'); setToast('Estimate download started'); };
   const currentInvoice = invoices.find((invoice) => invoice.estimateId === draft.id);
-  const downloadInvoice = async () => {
-    if (!currentInvoice) return;
-    const html = await inlineLogoForDownload(invoiceHtml(currentInvoice, draft, settings), settings.logoDataUrl);
-    downloadText(`${safeFileName(currentInvoice.id)}-invoice.html`, html, 'text/html');
-    setToast('Invoice download started');
-  };
-  const downloadTimesheets = () => {
-    downloadText(`${safeFileName(settings.companyName)}-timesheets.csv`, timesheetCsv(timesheets, settings.companyName), 'text/csv;charset=utf-8');
-    setToast('Timesheet CSV download started');
-  };
+  const downloadInvoice = async () => { if (!currentInvoice) return; const html = await inlineLogoForDownload(invoiceHtml(currentInvoice, draft, settings), settings.logoDataUrl); downloadText(`${safeFileName(currentInvoice.id)}-invoice.html`, html, 'text/html'); setToast('Invoice download started'); };
+  const downloadTimesheets = () => { downloadText(`${safeFileName(settings.companyName)}-timesheets.csv`, timesheetCsv(timesheets, settings.companyName), 'text/csv;charset=utf-8'); setToast('Timesheet CSV download started'); };
   const handleLogoUpload = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setToast('Choose an image file for the logo');
-      return;
-    }
-    if (file.size > 1_500_000) {
-      setToast('Logo must be smaller than 1.5 MB');
-      return;
-    }
+    if (!file.type.startsWith('image/')) { setToast('Choose an image file for the logo'); return; }
+    if (file.size > 1_500_000) { setToast('Logo must be smaller than 1.5 MB'); return; }
     const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setSettings((current) => ({ ...current, logoDataUrl: reader.result as string }));
-        setToast('Logo saved to personalization');
-      }
-    };
+    reader.onload = () => { if (typeof reader.result === 'string') { setSettings((current) => ({ ...current, logoDataUrl: reader.result as string })); setToast('Logo saved to personalization'); } };
     reader.readAsDataURL(file);
   };
-  const jobs = Array.from(new Set([draft.jobName, ...savedDrafts.map((item) => item.jobName)].filter(Boolean)));
+  const jobs = Array.from(new Set([draft.jobName, ...managedEstimates.map((item) => item.jobTitle)].filter(Boolean)));
 
   return (
     <div className="planner-app min-h-[100dvh] text-[#29231f]">
-      <header className="sticky top-0 z-40 border-b-4 border-[#c2410c] bg-[#29231f] text-[#f4eee5] shadow-xl">
-        <div className="mx-auto max-w-[1600px] px-4 md:px-8">
-          <div className="flex items-center justify-between gap-4 py-3.5">
-            <div className="flex items-center gap-3">
-              <div className="flex size-12 items-center justify-center overflow-hidden rounded-sm bg-[#171914] p-1">{settings.logoDataUrl ? <img src={settings.logoDataUrl} alt="" className="size-full object-contain" /> : <HardHat size={23} />}</div>
-              <div>
-              <div className="max-w-[190px] truncate font-display text-[13px] font-bold uppercase tracking-[0.04em] leading-none sm:text-base sm:tracking-[0.1em] md:max-w-none md:text-xl md:tracking-[0.12em]">{settings.companyName}</div>
-                <div className="mt-1 hidden items-center gap-2 font-mono text-[9px] uppercase tracking-wider text-[#b9afa2] sm:flex"><span>Landscaping · Stonework · Property Maintenance</span></div>
-              </div>
-            </div>
-            <div className="flex shrink-0 items-center gap-1.5 md:gap-3">
-              <div className="hidden text-right md:block"><div className="text-xs font-bold">Week 41</div><div className="font-mono text-[10px] text-[#b9afa2]">OPERATIONS DESK</div></div>
-              <button data-testid="button-print-page" type="button" onClick={() => printDocument('page')} className="icon-button-dark" aria-label="Print current page" title="Print current page"><Printer size={17} /></button>
-              <button data-testid="button-settings" type="button" onClick={() => setSettingsOpen((open) => !open)} className="icon-button-dark"><Settings2 size={18} /></button>
-              <button data-testid="button-mobile-menu" type="button" onClick={() => setMobileNav((open) => !open)} className="icon-button-dark md:hidden">{mobileNav ? <PanelLeftClose size={20} /> : <Menu size={20} />}</button>
-            </div>
-          </div>
-          <nav className={`${mobileNav ? 'flex' : 'hidden'} planner-scrollbar -mx-1 gap-1 overflow-x-auto pb-0 md:flex`}>
-            {TABS.map((tab) => {
-              const Icon = tab.icon;
-              return <button data-testid={`button-tab-${tab.id}`} type="button" key={tab.id} onClick={() => { setActivePanel(tab.id); setMobileNav(false); }} className={`flex shrink-0 items-center gap-2 rounded-t-md border-x-2 border-t-2 px-3 py-2.5 text-xs font-bold tracking-wide transition-colors md:px-4 md:text-sm ${activePanel === tab.id ? 'border-[#29231f] bg-[#f4eee5] text-[#29231f]' : 'border-transparent bg-[#39322c] text-[#b9afa2] hover:bg-[#494037] hover:text-[#f4eee5]'}`}><Icon size={16} className={activePanel === tab.id ? 'text-[#c2410c]' : ''} />{tab.label}</button>;
-            })}
-          </nav>
-        </div>
-      </header>
+      <header className="sticky top-0 z-40 border-b-4 border-[#c2410c] bg-[#29231f] text-[#f4eee5] shadow-xl"><div className="mx-auto max-w-[1600px] px-4 md:px-8"><div className="flex items-center justify-between gap-4 py-3.5"><div className="flex items-center gap-3"><div className="flex size-12 items-center justify-center overflow-hidden rounded-sm bg-[#171914] p-1">{settings.logoDataUrl ? <img src={settings.logoDataUrl} alt="" className="size-full object-contain" /> : <HardHat size={23} />}</div><div><div className="max-w-[190px] truncate font-display text-[13px] font-bold uppercase tracking-[0.04em] leading-none sm:text-base sm:tracking-[0.1em] md:max-w-none md:text-xl md:tracking-[0.12em]">{settings.companyName}</div><div className="mt-1 hidden items-center gap-2 font-mono text-[9px] uppercase tracking-wider text-[#b9afa2] sm:flex"><span>Landscaping · Stonework · Property Maintenance</span></div></div></div><div className="flex shrink-0 items-center gap-1.5 md:gap-3"><div className="hidden text-right md:block"><div className="text-xs font-bold">Week 41</div><div className="font-mono text-[10px] text-[#b9afa2]">OPERATIONS DESK</div></div><button data-testid="button-print-page" type="button" onClick={() => printDocument('page')} className="icon-button-dark" aria-label="Print current page" title="Print current page"><Printer size={17} /></button><button data-testid="button-settings" type="button" onClick={() => setSettingsOpen((open) => !open)} className="icon-button-dark"><Settings2 size={18} /></button><button data-testid="button-mobile-menu" type="button" onClick={() => setMobileNav((open) => !open)} className="icon-button-dark md:hidden">{mobileNav ? <PanelLeftClose size={20} /> : <Menu size={20} />}</button></div></div><nav className={`${mobileNav ? 'flex' : 'hidden'} planner-scrollbar -mx-1 gap-1 overflow-x-auto pb-0 md:flex`}>{TABS.map((tab) => { const Icon = tab.icon; return <button data-testid={`button-tab-${tab.id}`} type="button" key={tab.id} onClick={() => { setActivePanel(tab.id); setMobileNav(false); }} className={`flex shrink-0 items-center gap-2 rounded-t-md border-x-2 border-t-2 px-3 py-2.5 text-xs font-bold tracking-wide transition-colors md:px-4 md:text-sm ${activePanel === tab.id ? 'border-[#29231f] bg-[#f4eee5] text-[#29231f]' : 'border-transparent bg-[#39322c] text-[#b9afa2] hover:bg-[#494037] hover:text-[#f4eee5]'}`}><Icon size={16} className={activePanel === tab.id ? 'text-[#c2410c]' : ''} />{tab.label}</button>; })}</nav></div></header>
 
-      {activePanel === 'bid' ? (
-        <main className="print-estimate mx-auto flex w-full max-w-[1600px] justify-center p-3 pb-16 md:p-7 md:pb-20">
-          <div className="flex w-full flex-col gap-2 rounded-xl bg-[#29231f] p-2 shadow-2xl ring-1 ring-[#1f1b18] md:p-3 xl:flex-row xl:gap-3">
-            <BidBuilder draft={draft} setDraft={setDraft} selectedCategory={selectedCategory} setSelectedCategory={setSelectedCategory} />
-            <EstimateSummary draft={draft} settings={settings} invoice={currentInvoice} setDraft={setDraft} onSave={saveDraft} onApprove={approveBid} onDeny={denyBid} onProgressChange={updateProgress} onPrintEstimate={() => printDocument('estimate')} onDownloadEstimate={downloadEstimate} onPrintInvoice={() => printDocument('invoice')} onDownloadInvoice={downloadInvoice} onOpenDrafts={() => setDraftDrawer(true)} />
-          </div>
-        </main>
-      ) : activePanel === 'timesheets' ? (
-        <TimesheetsPanel entries={timesheets} setEntries={setTimesheets} jobs={jobs} companyName={settings.companyName} logoSrc={settings.logoDataUrl} onPrint={() => printDocument('timesheets')} onDownload={downloadTimesheets} />
-      ) : <OperationsPanel panel={activePanel} />}
+      {estimateError && <div data-testid="status-estimate-server-error" role="alert" className="mx-auto mt-3 w-[min(1544px,calc(100%-1.5rem))] rounded-sm border border-[#e6b9b4] bg-[#fdf0ee] px-4 py-3 text-sm text-[#a32e29]"><strong>Estimate server unavailable or rejected the request.</strong> {estimateError} This planner does not use local browser storage as a fallback for estimates.</div>}
+      {activePanel === 'bid' ? <main className="print-estimate mx-auto flex w-full max-w-[1600px] justify-center p-3 pb-16 md:p-7 md:pb-20"><div className="flex w-full flex-col gap-2 rounded-xl bg-[#29231f] p-2 shadow-2xl ring-1 ring-[#1f1b18] md:p-3 xl:flex-row xl:gap-3"><BidBuilder draft={draft} setDraft={setDraft} selectedCategory={selectedCategory} setSelectedCategory={setSelectedCategory} /><EstimateSummary draft={draft} settings={settings} setDraft={setDraft} onSave={() => void saveDraft()} onEmail={() => void emailEstimate()} onPrintEstimate={() => printDocument('estimate')} onDownloadEstimate={() => void downloadEstimate()} onOpenDrafts={() => setDraftDrawer(true)} isSaving={isSavingEstimate} isSending={isSendingEstimate} /></div></main> : activePanel === 'timesheets' ? <TimesheetsPanel entries={timesheets} setEntries={setTimesheets} jobs={jobs} companyName={settings.companyName} logoSrc={settings.logoDataUrl} onPrint={() => printDocument('timesheets')} onDownload={downloadTimesheets} /> : <OperationsPanel panel={activePanel} />}
 
-      {currentInvoice && (
-        <div className="print-invoice-only">
-          <div className="invoice-print-header">
-            <div className="flex items-start gap-3">{settings.logoDataUrl && <img src={settings.logoDataUrl} alt="" className="max-h-16 max-w-[130px] object-contain" />}<div><div className="label-caps text-[#c2410c]">{settings.companyName}</div><div className="mt-1 font-mono text-xs text-[#786e66]">{settings.estimatorName}</div></div></div>
-            <div className="text-right"><div className="label-caps text-[#c2410c]">Invoice</div><div className="font-mono text-sm">{currentInvoice.id}</div><div className="mt-1 text-xs text-[#786e66]">{new Date(currentInvoice.issuedAt).toLocaleDateString()}</div></div>
-          </div>
-          <h1 className="mt-10 font-display text-4xl font-bold">{currentInvoice.jobName}</h1>
-          <p className="mt-2 text-sm text-[#786e66]">Bill to: {currentInvoice.client || 'Client not named'}<br />Generated from estimate {draft.id.replace('draft-', 'BID-')}</p>
-          <div className="mt-8 border-y border-[#d3cbc0] py-5">
-            <div className="mb-2 grid grid-cols-[minmax(0,1fr)_auto] border-b border-[#d3cbc0] pb-2 font-mono text-[10px] font-bold uppercase tracking-wider text-[#786e66]"><span>Completed estimate work</span><span>Amount</span></div>
-            {currentInvoice.lines.map((line) => <div key={line.id} className="grid grid-cols-[minmax(0,1fr)_auto] gap-4 border-b border-[#e1d9ce] py-3 text-sm"><span><strong>{line.service}</strong><small className="mt-1 block font-mono text-[10px] text-[#8a7e73]">{line.category} · {line.qty} {line.unit} × {money(line.rate)}</small></span><strong>{money(line.qty * line.rate)}</strong></div>)}
-            {!currentInvoice.lines.length && <p className="py-3 text-sm text-[#786e66]">No priced work on estimate.</p>}
-            <div className="mt-4 flex justify-between border-t border-[#d3cbc0] pt-3 text-sm"><span>Service subtotal</span><strong>{money(currentInvoice.lines.reduce((sum, line) => sum + line.qty * line.rate, 0))}</strong></div>
-            <div className="mt-2 flex justify-between text-sm"><span>Overhead & margin ({currentInvoice.overhead}%)</span><strong>{money(currentInvoice.amount - currentInvoice.lines.reduce((sum, line) => sum + line.qty * line.rate, 0))}</strong></div>
-            <div className="mt-4 flex justify-between border-t-2 border-[#332b25] pt-4 font-display text-2xl font-bold"><span>Amount due</span><span>{money(currentInvoice.amount)}</span></div>
-          </div>
-          <p className="mt-8 bg-[#f4eee5] p-4 text-sm text-[#5d5148]">This invoice was generated from the approved estimate when the job was marked complete.</p>
-        </div>
-      )}
+      {currentInvoice && <div className="print-invoice-only"><div className="invoice-print-header"><div className="flex items-start gap-3">{settings.logoDataUrl && <img src={settings.logoDataUrl} alt="" className="max-h-16 max-w-[130px] object-contain" />}<div><div className="label-caps text-[#c2410c]">{settings.companyName}</div><div className="mt-1 font-mono text-xs text-[#786e66]">{settings.estimatorName}</div></div></div><div className="text-right"><div className="label-caps text-[#c2410c]">Invoice</div><div className="font-mono text-sm">{currentInvoice.id}</div><div className="mt-1 text-xs text-[#786e66]">{new Date(currentInvoice.issuedAt).toLocaleDateString()}</div></div></div><h1 className="mt-10 font-display text-4xl font-bold">{currentInvoice.jobName}</h1><p className="mt-2 text-sm text-[#786e66]">Bill to: {currentInvoice.client || 'Client not named'}<br />Generated from estimate {draft.id.replace('draft-', 'BID-')}</p><div className="mt-8 border-y border-[#d3cbc0] py-5"><div className="mb-2 grid grid-cols-[minmax(0,1fr)_auto] border-b border-[#d3cbc0] pb-2 font-mono text-[10px] font-bold uppercase tracking-wider text-[#786e66]"><span>Completed estimate work</span><span>Amount</span></div>{currentInvoice.lines.map((line) => <div key={line.id} className="grid grid-cols-[minmax(0,1fr)_auto] gap-4 border-b border-[#e1d9ce] py-3 text-sm"><span><strong>{line.service}</strong><small className="mt-1 block font-mono text-[10px] text-[#8a7e73]">{line.category} · {line.qty} {line.unit} × {money(line.rate)}</small></span><strong>{money(line.qty * line.rate)}</strong></div>)}<div className="mt-4 flex justify-between border-t border-[#d3cbc0] pt-3 text-sm"><span>Service subtotal</span><strong>{money(currentInvoice.lines.reduce((sum, line) => sum + line.qty * line.rate, 0))}</strong></div><div className="mt-2 flex justify-between text-sm"><span>Overhead &amp; margin ({currentInvoice.overhead}%)</span><strong>{money(currentInvoice.amount - currentInvoice.lines.reduce((sum, line) => sum + line.qty * line.rate, 0))}</strong></div><div className="mt-4 flex justify-between border-t-2 border-[#332b25] pt-4 font-display text-2xl font-bold"><span>Amount due</span><span>{money(currentInvoice.amount)}</span></div></div></div>}
 
-      {settingsOpen && (
-        <div className="fixed right-4 top-[74px] z-50 w-[min(340px,calc(100vw-2rem))] rounded-sm border border-[#554a40] bg-[#f4eee5] p-4 shadow-2xl">
-          <div className="flex items-center justify-between"><div><div className="label-caps text-[#c2410c]">Personalization</div><h2 className="font-display text-lg font-bold">Desk details</h2></div><button data-testid="button-close-settings" type="button" onClick={() => setSettingsOpen(false)} className="icon-button"><X size={16} /></button></div>
-          <label className="mt-4 block"><span className="label-caps">Company name</span><input data-testid="input-company-name" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.companyName} onChange={(event) => setSettings((current) => ({ ...current, companyName: event.target.value }))} /></label>
-          <label className="mt-3 block"><span className="label-caps">Estimator initials</span><input data-testid="input-estimator-name" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.estimatorName} onChange={(event) => setSettings((current) => ({ ...current, estimatorName: event.target.value }))} /></label>
-          <label className="mt-3 block"><span className="label-caps">Default overhead</span><select data-testid="select-default-overhead" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.defaultOverhead} onChange={(event) => setSettings((current) => ({ ...current, defaultOverhead: Number(event.target.value) }))}>{[10, 15, 18, 22, 25].map((value) => <option key={value} value={value}>{value}%</option>)}</select></label>
-          <div className="mt-4 border-t border-[#d3cbc0] pt-3">
-            <span className="label-caps">Company logo</span>
-            <div className="mt-2 flex items-center gap-3">{settings.logoDataUrl ? <img src={settings.logoDataUrl} alt="Current company logo" className="size-12 rounded-sm border border-[#d3cbc0] bg-white object-contain p-1" /> : <div className="flex size-12 items-center justify-center rounded-sm border border-dashed border-[#b9afa2] text-[#a39990]"><Plus size={18} /></div>}<label className="action-secondary flex-1 cursor-pointer justify-center"><Upload size={14} /> {settings.logoDataUrl ? 'Replace logo' : 'Add logo'}<input data-testid="input-company-logo" type="file" accept="image/png,image/jpeg,image/svg+xml,image/webp" onChange={handleLogoUpload} className="sr-only" /></label></div>
-            {settings.logoDataUrl && <button data-testid="button-remove-logo" type="button" onClick={() => setSettings((current) => ({ ...current, logoDataUrl: '' }))} className="mt-2 text-xs font-bold text-[#a32e29] hover:underline">Remove logo</button>}
-          </div>
-          <div className="mt-4 border-t border-[#d3cbc0] pt-3 font-mono text-[10px] uppercase tracking-wider text-[#8e8176]">Personalization saved locally in this browser</div>
-        </div>
-      )}
-      {draftDrawer && <DraftDrawer drafts={savedDrafts} currentId={draft.id} onClose={() => setDraftDrawer(false)} onOpen={openDraft} onDelete={deleteDraft} onNew={newEstimate} />}
+      {settingsOpen && <div className="fixed right-4 top-[74px] z-50 w-[min(340px,calc(100vw-2rem))] rounded-sm border border-[#554a40] bg-[#f4eee5] p-4 shadow-2xl"><div className="flex items-center justify-between"><div><div className="label-caps text-[#c2410c]">Personalization</div><h2 className="font-display text-lg font-bold">Desk details</h2></div><button data-testid="button-close-settings" type="button" onClick={() => setSettingsOpen(false)} className="icon-button"><X size={16} /></button></div><label className="mt-4 block"><span className="label-caps">Company name</span><input data-testid="input-company-name" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.companyName} onChange={(event) => setSettings((current) => ({ ...current, companyName: event.target.value }))} /></label><label className="mt-3 block"><span className="label-caps">Estimator initials</span><input data-testid="input-estimator-name" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.estimatorName} onChange={(event) => setSettings((current) => ({ ...current, estimatorName: event.target.value }))} /></label><label className="mt-3 block"><span className="label-caps">Default overhead</span><select data-testid="select-default-overhead" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.defaultOverhead} onChange={(event) => setSettings((current) => ({ ...current, defaultOverhead: Number(event.target.value) }))}>{[10, 15, 18, 22, 25].map((value) => <option key={value} value={value}>{value}%</option>)}</select></label><div className="mt-4 border-t border-[#d3cbc0] pt-3"><span className="label-caps">Company logo</span><div className="mt-2 flex items-center gap-3">{settings.logoDataUrl ? <img src={settings.logoDataUrl} alt="Current company logo" className="size-12 rounded-sm border border-[#d3cbc0] bg-white object-contain p-1" /> : <div className="flex size-12 items-center justify-center rounded-sm border border-dashed border-[#b9afa2] text-[#a39990]"><Plus size={18} /></div>}<label className="action-secondary flex-1 cursor-pointer justify-center"><Upload size={14} /> {settings.logoDataUrl ? 'Replace logo' : 'Add logo'}<input data-testid="input-company-logo" type="file" accept="image/png,image/jpeg,image/svg+xml,image/webp" onChange={handleLogoUpload} className="sr-only" /></label></div>{settings.logoDataUrl && <button data-testid="button-remove-logo" type="button" onClick={() => setSettings((current) => ({ ...current, logoDataUrl: '' }))} className="mt-2 text-xs font-bold text-[#a32e29] hover:underline">Remove logo</button>}</div><div className="mt-4 border-t border-[#d3cbc0] pt-3 font-mono text-[10px] uppercase tracking-wider text-[#8e8176]">Personalization saved locally in this browser</div></div>}
+      {draftDrawer && <DraftDrawer estimates={managedEstimates} currentId={draft.estimateId ?? ''} isLoading={isEstimateLoading} error={estimateError} onClose={() => setDraftDrawer(false)} onOpen={(estimateId) => void openEstimate(estimateId)} onNew={newEstimate} />}
       {toast && <div data-testid="status-toast" role="status" className="fixed bottom-5 left-1/2 z-[60] -translate-x-1/2 rounded-sm bg-[#29231f] px-4 py-3 font-mono text-xs font-bold text-[#f4eee5] shadow-xl">{toast}</div>}
     </div>
   );

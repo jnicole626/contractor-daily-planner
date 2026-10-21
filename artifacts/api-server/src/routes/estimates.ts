@@ -281,6 +281,15 @@ async function updateDraftEstimate(estimateId: string, input: EstimateInput, res
   const isSending = input.intent === "send";
   const publicToken = isSending ? newPublicToken() : null;
   const result = await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT ${estimates.id} FROM ${estimates} WHERE ${estimates.id} = ${estimateId} FOR UPDATE`);
+    const [lockedEstimate] = await tx.select({ id: estimates.id, currentVersionId: estimates.currentVersionId })
+      .from(estimates).where(eq(estimates.id, estimateId)).limit(1);
+    if (!lockedEstimate || lockedEstimate.currentVersionId !== version.id) throw new Error("ESTIMATE_VERSION_CHANGED");
+    await tx.execute(sql`SELECT ${estimateVersions.id} FROM ${estimateVersions} WHERE ${estimateVersions.id} = ${version.id} FOR UPDATE`);
+    const [lockedVersion] = await tx.select({ status: estimateVersions.status }).from(estimateVersions)
+      .where(eq(estimateVersions.id, version.id)).limit(1);
+    if (!lockedVersion || lockedVersion.status !== "draft") throw new Error("ESTIMATE_VERSION_CHANGED");
+
     const [job] = await tx.select({ id: jobs.id, customerId: jobs.customerId, propertyId: jobs.propertyId, jobNumber: jobs.jobNumber })
       .from(jobs).where(eq(jobs.id, existing.jobId)).limit(1);
     if (!job) throw new Error("The estimate's job record could not be found.");
@@ -327,7 +336,7 @@ async function updateDraftEstimate(estimateId: string, input: EstimateInput, res
       status: isSending ? "awaiting_approval" : "estimate_draft",
     }).where(eq(jobs.id, job.id));
 
-    await tx.update(estimateVersions).set({
+    const [updatedVersion] = await tx.update(estimateVersions).set({
       status: isSending ? "sent" : "draft",
       pricingMethod: "fixed_price",
       scopeSummary: input.scopeSummary,
@@ -348,7 +357,9 @@ async function updateDraftEstimate(estimateId: string, input: EstimateInput, res
       fixedPriceStatement: FIXED_PRICE_STATEMENT,
       sentAt: isSending ? now : null,
       publicToken,
-    }).where(eq(estimateVersions.id, version.id));
+    }).where(and(eq(estimateVersions.id, version.id), eq(estimateVersions.status, "draft")))
+      .returning({ id: estimateVersions.id });
+    if (!updatedVersion) throw new Error("ESTIMATE_VERSION_CHANGED");
     await tx.update(estimates).set({ status: isSending ? "sent" : "draft" }).where(eq(estimates.id, existing.id));
 
     return {
@@ -499,6 +510,9 @@ router.put("/estimates/:estimateId", requirePrivateAuth, async (req: Request, re
   try {
     return await updateDraftEstimate(estimateId, parsed.data, res);
   } catch (error) {
+    if (error instanceof Error && error.message === "ESTIMATE_VERSION_CHANGED") {
+      return sendError(res, 409, "This estimate changed in another session. Reload it before editing or sending.");
+    }
     req.log?.error({ error }, "Failed to update estimate draft");
     return sendError(res, 500, error instanceof Error ? error.message : "Could not update estimate.");
   }
@@ -616,55 +630,87 @@ router.post("/estimates/:estimateId/send", requirePrivateAuth, async (req: Reque
     if (!["draft", "sent", "viewed"].includes(row.versionStatus)) return sendError(res, 409, "This estimate version is no longer open for email delivery.");
     if (!row.customerEmail) return sendError(res, 400, "Add a customer email address before sending this estimate.");
 
-    const token = row.publicToken || newPublicToken();
-    if (!row.publicToken) {
-      await db.update(estimateVersions).set({ publicToken: token }).where(eq(estimateVersions.id, row.versionId));
-    }
+    const delivery = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT ${estimates.id} FROM ${estimates} WHERE ${estimates.id} = ${estimateId} FOR UPDATE`);
+      const [head] = await tx.select({ versionId: estimates.currentVersionId }).from(estimates)
+        .where(eq(estimates.id, estimateId)).limit(1);
+      if (!head?.versionId) return { error: "Estimate not found.", status: 404 as const };
+      await tx.execute(sql`SELECT ${estimateVersions.id} FROM ${estimateVersions} WHERE ${estimateVersions.id} = ${head.versionId} FOR UPDATE`);
 
-    const result = await sendEstimateApprovalEmail({
-      to: row.customerEmail,
-      customerName: row.customerName,
-      estimateNumber: row.estimateNumber,
-      jobTitle: row.jobTitle,
-      totalCents: Number(row.totalCents),
-      currency: row.currency.trim(),
-      approvalUrl: getApprovalPath(token),
-      scopeSummary: row.scopeSummary,
-    });
+      const [current] = await tx.select({
+        estimateId: estimates.id,
+        estimateNumber: estimates.estimateNumber,
+        versionId: estimateVersions.id,
+        versionStatus: estimateVersions.status,
+        publicToken: estimateVersions.publicToken,
+        sentAt: estimateVersions.sentAt,
+        totalCents: estimateVersions.totalCents,
+        currency: estimateVersions.currency,
+        scopeSummary: estimateVersions.scopeSummary,
+        jobId: jobs.id,
+        jobNumber: jobs.jobNumber,
+        jobTitle: jobs.title,
+        customerName: customers.name,
+        customerEmail: customers.email,
+      }).from(estimates)
+        .innerJoin(estimateVersions, eq(estimateVersions.id, estimates.currentVersionId))
+        .innerJoin(jobs, eq(jobs.id, estimates.jobId))
+        .innerJoin(customers, eq(customers.id, jobs.customerId))
+        .where(eq(estimates.id, estimateId)).limit(1);
+      if (!current) return { error: "Estimate not found.", status: 404 as const };
+      if (!["draft", "sent", "viewed"].includes(current.versionStatus)) {
+        return { error: "This estimate version is no longer open for email delivery.", status: 409 as const };
+      }
+      if (!current.customerEmail) return { error: "Add a customer email address before sending this estimate.", status: 400 as const };
 
-    if (result.rejected?.some((email) => email.toLowerCase() === row.customerEmail!.toLowerCase())
-      || (result.accepted && !result.accepted.some((email) => email.toLowerCase() === row.customerEmail!.toLowerCase()))) {
-      return sendError(res, 502, "The email provider did not accept the customer's address. Check the address and try again.");
-    }
-
-    const sentAt = new Date();
-    if (row.versionStatus === "draft") {
-      await db.transaction(async (tx) => {
-        const [updated] = await tx.update(estimateVersions).set({
-          status: "sent",
-          sentAt,
-          publicToken: token,
-        }).where(and(eq(estimateVersions.id, row.versionId), eq(estimateVersions.status, "draft")))
-          .returning({ id: estimateVersions.id });
-        if (!updated) throw new Error("Estimate status changed while the email was being sent. Check the estimate before retrying.");
-        await tx.update(estimates).set({ status: "sent" }).where(eq(estimates.id, row.estimateId));
-        await tx.update(jobs).set({ status: "awaiting_approval" }).where(eq(jobs.id, row.jobId));
+      const token = current.publicToken || newPublicToken();
+      const emailResult = await sendEstimateApprovalEmail({
+        to: current.customerEmail,
+        customerName: current.customerName,
+        estimateNumber: current.estimateNumber,
+        jobTitle: current.jobTitle,
+        totalCents: Number(current.totalCents),
+        currency: current.currency.trim(),
+        approvalUrl: getApprovalPath(token),
+        scopeSummary: current.scopeSummary,
       });
-    }
 
-    return res.json({
-      estimateId: row.estimateId,
-      estimateNumber: row.estimateNumber,
-      jobNumber: row.jobNumber,
-      status: "sent",
-      sentTo: result.to,
-      sentAt: (row.versionStatus === "draft" ? sentAt : row.sentAt ?? sentAt).toISOString(),
-      messageId: result.messageId ?? null,
+      if (emailResult.rejected?.some((email) => email.toLowerCase() === current.customerEmail!.toLowerCase())
+        || (emailResult.accepted && !emailResult.accepted.some((email) => email.toLowerCase() === current.customerEmail!.toLowerCase()))) {
+        return { error: "The email provider did not accept the customer's address. Check the address and try again.", status: 502 as const };
+      }
+
+      const sentAt = new Date();
+      if (current.versionStatus === "draft") {
+        const [updated] = await tx.update(estimateVersions).set({ status: "sent", sentAt, publicToken: token })
+          .where(and(eq(estimateVersions.id, current.versionId), eq(estimateVersions.status, "draft")))
+          .returning({ id: estimateVersions.id });
+        if (!updated) throw new Error("ESTIMATE_SEND_STATE_CHANGED");
+        await tx.update(estimates).set({ status: "sent" }).where(eq(estimates.id, current.estimateId));
+        await tx.update(jobs).set({ status: "awaiting_approval" }).where(eq(jobs.id, current.jobId));
+      } else if (!current.publicToken) {
+        await tx.update(estimateVersions).set({ publicToken: token }).where(eq(estimateVersions.id, current.versionId));
+      }
+
+      return {
+        estimateId: current.estimateId,
+        estimateNumber: current.estimateNumber,
+        jobNumber: current.jobNumber,
+        status: "sent" as const,
+        sentTo: emailResult.to,
+        sentAt: (current.versionStatus === "draft" ? sentAt : current.sentAt ?? sentAt).toISOString(),
+        messageId: emailResult.messageId ?? null,
+      };
     });
+
+    if (typeof delivery.error === "string") return sendError(res, typeof delivery.status === "number" ? delivery.status : 502, delivery.error);
+    return res.json(delivery);
   } catch (error) {
     req.log?.error({ error }, "Failed to email estimate approval request");
     const message = error instanceof Error ? error.message : "Could not send the estimate email.";
-    const status = error instanceof Error && error.name === "MailerConfigurationError" ? 503 : 502;
+    const status = error instanceof Error && error.name === "MailerConfigurationError" ? 503
+      : error instanceof Error && error.message === "ESTIMATE_SEND_STATE_CHANGED" ? 409
+        : 502;
     return sendError(res, status, message);
   }
 });
@@ -674,6 +720,7 @@ router.post("/estimates/:estimateId/revoke", requirePrivateAuth, async (req: Req
   if (!estimateId) return sendError(res, 400, "An estimate ID is required.");
   try {
     const result = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT ${estimates.id} FROM ${estimates} WHERE ${estimates.id} = ${estimateId} FOR UPDATE`);
       const [estimate] = await tx.select({ estimateId: estimates.id, jobId: estimates.jobId, versionId: estimateVersions.id, status: estimateVersions.status })
         .from(estimates).innerJoin(estimateVersions, eq(estimateVersions.id, estimates.currentVersionId))
         .where(eq(estimates.id, estimateId)).limit(1);
@@ -740,18 +787,42 @@ router.get("/estimates/public/:token", async (req: Request, res: Response) => {
       .where(eq(estimateVersions.publicToken, token))
       .limit(1);
 
-    if (!row || row.versionStatus === "draft" || row.versionStatus === "revoked") return sendError(res, 404, "This estimate link is invalid or no longer available.");
-    if (row.expirationDate && row.expirationDate < new Date().toISOString().slice(0, 10)
-      && ["sent", "viewed"].includes(row.versionStatus)) {
-      await db.update(estimateVersions).set({ status: "expired" }).where(eq(estimateVersions.id, row.versionId));
-      await db.update(estimates).set({ status: "expired" }).where(eq(estimates.id, row.estimateId));
-      row.versionStatus = "expired";
-    } else if (row.versionStatus === "sent") {
-      const viewedAt = new Date();
-      await db.update(estimateVersions).set({ status: "viewed", viewedAt }).where(eq(estimateVersions.id, row.versionId));
-      await db.update(estimates).set({ status: "viewed" }).where(eq(estimates.id, row.estimateId));
-      row.versionStatus = "viewed";
+    if (!row) return sendError(res, 404, "This estimate link is invalid or no longer available.");
+    const currentState = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT ${estimates.id} FROM ${estimates} WHERE ${estimates.id} = ${row.estimateId} FOR UPDATE`);
+      await tx.execute(sql`SELECT ${estimateVersions.id} FROM ${estimateVersions} WHERE ${estimateVersions.id} = ${row.versionId} FOR UPDATE`);
+      const [latest] = await tx.select({ status: estimateVersions.status, expirationDate: estimateVersions.expirationDate })
+        .from(estimateVersions).where(eq(estimateVersions.id, row.versionId)).limit(1);
+      if (!latest) return null;
+
+      if (["sent", "viewed"].includes(latest.status)) {
+        const expired = latest.expirationDate && latest.expirationDate < new Date().toISOString().slice(0, 10);
+        if (expired) {
+          const [updated] = await tx.update(estimateVersions).set({ status: "expired" })
+            .where(and(eq(estimateVersions.id, row.versionId), inArray(estimateVersions.status, ["sent", "viewed"])))
+            .returning({ id: estimateVersions.id });
+          if (updated) await tx.update(estimates).set({ status: "expired" })
+            .where(and(eq(estimates.id, row.estimateId), inArray(estimates.status, ["sent", "viewed"])));
+        } else if (latest.status === "sent") {
+          const [updated] = await tx.update(estimateVersions).set({ status: "viewed", viewedAt: new Date() })
+            .where(and(eq(estimateVersions.id, row.versionId), eq(estimateVersions.status, "sent")))
+            .returning({ id: estimateVersions.id });
+          if (updated) await tx.update(estimates).set({ status: "viewed" })
+            .where(and(eq(estimates.id, row.estimateId), inArray(estimates.status, ["sent", "viewed"])));
+        }
+      }
+
+      const [parent] = await tx.select({ status: estimates.status }).from(estimates)
+        .where(eq(estimates.id, row.estimateId)).limit(1);
+      const [finalVersion] = await tx.select({ status: estimateVersions.status }).from(estimateVersions)
+        .where(eq(estimateVersions.id, row.versionId)).limit(1);
+      return finalVersion && parent ? { versionStatus: finalVersion.status, estimateStatus: parent.status } : null;
+    });
+    if (!currentState || ["draft", "revoked", "superseded"].includes(currentState.versionStatus)) {
+      return sendError(res, 404, "This estimate link is invalid or no longer available.");
     }
+    row.versionStatus = currentState.versionStatus;
+    row.estimateStatus = currentState.estimateStatus;
 
     return res.json(row);
   } catch (error) {
@@ -768,6 +839,11 @@ router.post("/estimates/public/:token/accept", async (req: Request, res: Respons
 
   try {
     const result = await db.transaction(async (tx) => {
+      const [head] = await tx.select({ estimateId: estimateVersions.estimateId }).from(estimateVersions)
+        .where(eq(estimateVersions.publicToken, token)).limit(1);
+      if (!head) return { error: "Estimate not found.", status: 404 as const };
+      await tx.execute(sql`SELECT ${estimates.id} FROM ${estimates} WHERE ${estimates.id} = ${head.estimateId} FOR UPDATE`);
+      await tx.execute(sql`SELECT ${estimateVersions.id} FROM ${estimateVersions} WHERE ${estimateVersions.publicToken} = ${token} FOR UPDATE`);
       const [version] = await tx.select().from(estimateVersions)
         .where(eq(estimateVersions.publicToken, token)).limit(1);
       if (!version) return { error: "Estimate not found.", status: 404 as const };
@@ -967,6 +1043,11 @@ router.post("/estimates/public/:token/decline", async (req: Request, res: Respon
 
   try {
     const result = await db.transaction(async (tx) => {
+      const [head] = await tx.select({ estimateId: estimateVersions.estimateId }).from(estimateVersions)
+        .where(eq(estimateVersions.publicToken, token)).limit(1);
+      if (!head) return { error: "Estimate not found.", status: 404 as const };
+      await tx.execute(sql`SELECT ${estimates.id} FROM ${estimates} WHERE ${estimates.id} = ${head.estimateId} FOR UPDATE`);
+      await tx.execute(sql`SELECT ${estimateVersions.id} FROM ${estimateVersions} WHERE ${estimateVersions.publicToken} = ${token} FOR UPDATE`);
       const [version] = await tx.select().from(estimateVersions).where(eq(estimateVersions.publicToken, token)).limit(1);
       if (!version) return { error: "Estimate not found.", status: 404 as const };
       if (!(["sent", "viewed"] as string[]).includes(version.status)) return { error: "This estimate is not open for a response.", status: 409 as const };

@@ -10,6 +10,7 @@ import type {
 const SESSION_COOKIE_NAME = "private_session";
 const SESSION_DURATION_MS = 8 * 60 * 60 * 1000;
 const SESSION_VERSION = "v1";
+const ALLOWED_LOGIN_EMAIL = "solostoneservices@gmail.com";
 
 export interface PrivateAuthConfig {
   allowedEmail: string;
@@ -29,14 +30,11 @@ interface ErrorResponse {
  * value and keeps configuration access in one auditable place.
  */
 export function getPrivateAuthConfig(): PrivateAuthConfig | null {
-  const allowedEmail = process.env.ALLOWED_LOGIN_EMAIL?.trim().toLowerCase();
   const sessionSecret = process.env.SESSION_SECRET;
 
-  if (!allowedEmail || !sessionSecret) {
-    return null;
-  }
+  if (!sessionSecret) return null;
 
-  return { allowedEmail, sessionSecret };
+  return { allowedEmail: ALLOWED_LOGIN_EMAIL, sessionSecret };
 }
 
 function signSession(payload: string, sessionSecret: string): string {

@@ -1,6 +1,6 @@
 # SoloStone private app setup
 
-The internal app uses one shared Supabase Auth account for the owners. Only the email configured as `ALLOWED_LOGIN_EMAIL` can open the private dashboard or call business APIs. The current allowed address is `solostoneservices@gmail.com`. There is no sign-up page in the app. Customers do not sign in; their estimate approval page is available only through an unguessable, estimate-specific link.
+The internal app uses one shared Supabase Auth account for the owners. Server code allows only `solostoneservices@gmail.com` to open the private dashboard or call business APIs; no deployment setting can widen that allowlist. There is no sign-up page in the app. Customers do not sign in; their estimate approval page is available only through an unguessable, estimate-specific link.
 
 ## Supabase Auth setup
 
@@ -14,7 +14,6 @@ Add these values in the Replit app's **Tools → Secrets** panel. Do not commit 
 
 | Secret | Purpose |
 | --- | --- |
-| `ALLOWED_LOGIN_EMAIL` | Set to `solostoneservices@gmail.com`; all other addresses are rejected by the app. |
 | `SUPABASE_URL` | Supabase project URL. |
 | `SUPABASE_ANON_KEY` | Supabase anon key, or set `SUPABASE_PUBLISHABLE_KEY` to the project's publishable key instead. Never use a secret/service-role key here. |
 | `SESSION_SECRET` | Random signing secret for the app's eight-hour private session cookie. Generate one with `openssl rand -base64 48`. |
@@ -41,7 +40,7 @@ Apply migrations to a new or test database first. Do not run migrations against 
 ## Security and operations notes
 
 - Serve the internal app and API over HTTPS. The session cookie is `HttpOnly`, signed, and short-lived; unsafe authenticated requests require a same-origin browser origin.
-- The server accepts only the configured allowlisted email, even if another user exists in the Supabase project. The app has no public registration form.
+- The server accepts only `solostoneservices@gmail.com`, even if another user exists in the Supabase project. The app has no public registration form.
 - Customers do not sign in. Their approval page is reachable only with its high-entropy token and records typed-name acceptance against a specific estimate version.
 - Email delivery uses SMTP. If email settings are absent, estimates can still be saved as drafts, but sending reports a configuration error and does not mark the estimate as sent.
 - Dispatch applies team-member weekly availability and a 30-minute buffer before and after assigned jobs.
