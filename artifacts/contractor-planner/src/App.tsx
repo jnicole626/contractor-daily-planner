@@ -59,8 +59,7 @@ function App() {
 
   return (
     <>
-      <button type="button" onClick={() => void handleSignOut()} className="fixed right-4 top-4 z-50 rounded-lg border border-border bg-card/95 px-3 py-2 text-sm font-bold text-foreground shadow-sm hover:bg-card">Sign out</button>
-      <ContractorPlanner />
+      <ContractorPlanner onSignOut={() => void handleSignOut()} />
     </>
   );
 }
