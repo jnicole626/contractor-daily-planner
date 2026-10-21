@@ -222,10 +222,7 @@ const INITIAL_SETTINGS: PlannerSettings = {
 
 const SETTINGS_STORAGE_KEY = 'contractor-planner-settings';
 
-const INITIAL_TIMESHEETS: TimesheetEntry[] = [
-  { id: 'time-1', date: '2024-10-21', job: 'Maple Street Handyman Visit', worker: 'Husband', role: 'Field owner', start: '08:00', end: '12:30', breakMinutes: 15, notes: 'Door adjustment and drywall patch' },
-  { id: 'time-2', date: '2024-10-21', job: 'Willow Lane Yard Cleanup', worker: 'Husband', role: 'Field owner', start: '13:00', end: '16:30', breakMinutes: 15, notes: 'Cleanup, pruning, and haul-away' },
-];
+const INITIAL_TIMESHEETS: TimesheetEntry[] = [];
 
 const money = (value: number) =>
   value.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2 });
@@ -745,309 +742,30 @@ function OperationsShell({ eyebrow, title, description, children }: { eyebrow: s
 }
 
 function OperationsPanel({ panel }: { panel: PanelId }) {
-  if (panel === 'morning') {
-    return (
-      <OperationsShell eyebrow="Today · owner handoff" title="Today" description="A simple morning plan for the field owner and the office desk.">
-        <div className="workbook-page workbook-grid !overflow-visible rounded-md">
-          <OpsSection title="Daily Site Schedule" icon={CalendarDays} accent />
-          <OpsTable headers={['Time', 'Event', 'Site · Crew']} rows={[
-            ['06:30 AM', <strong key="yard">Yard Open / Loading</strong>, 'Home office · load van'],
-            ['07:15 AM', <strong key="frame">Framing start</strong>, 'Maple Street · husband'],
-            ['08:00 AM', <strong key="demo">Demo kickoff</strong>, 'Willow Lane · husband'],
-            ['09:30 AM', <strong key="walk">Architect walk</strong>, 'Phone follow-up · office'],
-            ['12:00 PM', <strong key="pour">Concrete pour</strong>, 'Supplier pickup · husband'],
-          ]} />
-          <OpsSection title="Weather & Impact" icon={CloudSun} />
-          <div className="rounded-sm border border-[#c9d8e5] bg-[#edf5fa] p-4">
-            <div className="flex items-center justify-between gap-4">
-              <div><div className="font-display text-2xl font-bold text-[#29231f]">62°F</div><div className="label-caps text-[#2d6a9a]">Morning showers</div></div>
-              <CloudRain className="text-[#2563a8]" size={36} />
-              <div className="text-right font-mono text-xs text-[#5e7180]"><span className="flex items-center justify-end gap-1"><Wind size={12} />12 mph NW</span><span className="mt-1 flex items-center justify-end gap-1"><Thermometer size={12} />High 74°F</span></div>
-            </div>
-            <div className="mt-3 flex items-start gap-2 border-l-4 border-[#b9382e] bg-[#fff5f2] p-2 text-xs leading-relaxed text-[#7e2521]"><AlertTriangle className="mt-0.5 shrink-0" size={16} />Rain may slow the Willow Lane cleanup after 10 AM. Confirm whether the customer wants us to continue or reschedule.</div>
-          </div>
-          <OpsSection title="Crew & Sub Confirmation" icon={UserCheck} />
-          <div className="grid gap-3 sm:grid-cols-2">
-            <OpsChecklist prefix="morning-internal" items={[
-              { label: 'Maple Street handyman visit', meta: '8:00 AM · husband', initial: true },
-              { label: 'Willow Lane yard cleanup', meta: '1:00 PM · husband', initial: true },
-              { label: 'Confirm customer arrival window', meta: 'Office · before 9:00 AM' },
-            ]} />
-            <OpsChecklist prefix="morning-subs" items={[
-              { label: 'Hardware pickup', meta: 'Before Maple Street' },
-              { label: 'Customer text confirmations', meta: 'Maple + Willow', initial: true },
-              { label: 'Send estimate follow-up', meta: 'Office · afternoon' },
-            ]} />
-          </div>
-        </div>
-        <div className="workbook-page workbook-grid !overflow-visible rounded-md">
-          <OpsSection title="Material Delivery Schedule" icon={Truck} accent />
-          <OpsCards prefix="morning-delivery" items={[
-            { title: 'Local hardware store', meta: 'Before 8:00 · door hardware + patch supplies', status: 'Ready', tone: 'green' },
-            { title: 'Garden center', meta: '11:00–13:00 · mulch + shrubs · Willow Lane', status: 'Planned', tone: 'orange' },
-            { title: 'Customer material approval', meta: 'Paint color · Maple Street', status: 'Pending', tone: 'stone' },
-          ]} />
-          <OpsSection title="Safety Briefing (Toolbox Talk)" icon={ShieldCheck} />
-          <div className="workbook-paper p-3 text-sm text-[#5d5148]">
-            <div className="flex items-start justify-between gap-3">
-              <div><strong>Topic: Fall Protection & Wet Surfaces</strong><div className="mt-1 font-mono text-[10px] text-[#8a7e73]">Leader: Foreperson Davis · Date: Today</div></div>
-              <OpsChecklist prefix="morning-briefing" items={[{ label: 'Completed' }]} />
-            </div>
-            <p className="mt-3 border-l-2 border-[#b9afa2] pl-3 text-xs italic leading-relaxed">“Review 3-point contact on ladders. With morning rain, mud tracking onto scaffolding is a major slip hazard. Ensure all scaffolding is brushed off before climbing.”</p>
-          </div>
-          <OpsChecklist prefix="morning-safety" items={[
-            { label: 'Rain gear and tarps loaded' },
-          ]} />
-          <OpsSection title="Permits & Inspections" icon={FileText} />
-          <div className="rounded-sm border border-[#e4c98b] bg-[#fff8e7] p-3">
-            <div className="flex items-start justify-between gap-3">
-              <div><div className="font-bold text-[#6f4d0b]">Customer access / gate check</div><div className="mt-1 font-mono text-xs text-[#94640d]">Willow Lane · confirm gate code with customer</div></div>
-              <OpsPill label="10:00 AM" tone="yellow" />
-            </div>
-            <div className="mt-3 bg-white/75 p-2">
-              <OpsChecklist prefix="morning-permit" items={[
-                { label: 'Verify pressure test holds at 60 psi' },
-                { label: 'Ensure all nail plates are installed', initial: true },
-                { label: 'Have stamped plans on site', initial: true },
-              ]} />
-            </div>
-          </div>
-        </div>
-      </OperationsShell>
-    );
-  }
-
-  if (panel === 'site') {
-    return (
-      <OperationsShell eyebrow="Field work · 2 stops" title="Field Work" description="Keep today’s visits, progress photos, and closeout notes together.">
-        <div className="workbook-page workbook-grid !overflow-visible rounded-md">
-          <OpsSection title="Active Projects" icon={BriefcaseBusiness} accent />
-          <OpsCards prefix="site-project" items={[
-            { title: 'Maple Street Handyman Visit', meta: 'H-021 · Door + drywall repair', status: 'On track', tone: 'green' },
-            { title: 'Willow Lane Yard Cleanup', meta: 'L-014 · Cleanup + pruning', status: 'Scheduled', tone: 'yellow' },
-            { title: 'Pinecrest Faucet Swap', meta: 'H-020 · Waiting on customer', status: 'Waiting', tone: 'stone' },
-          ]} />
-          <OpsSection title="Daily Progress Log" icon={Activity} />
-          <OpsCards prefix="site-progress" items={[
-            { title: 'Maple Street', meta: 'Completed: door adjustment · Patch is drying', status: 'In progress', tone: 'orange', detail: 'Take a finished photo and confirm the customer is happy.' },
-            { title: 'Willow Lane', meta: 'Completed: cleanup started · Green waste loaded', status: 'In progress', tone: 'green', detail: 'Check gate is latched and send the completion text.' },
-          ]} />
-        </div>
-        <div className="workbook-page workbook-grid !overflow-visible rounded-md">
-          <OpsSection title="Crew Attendance & Hours" icon={UserCheck} accent />
-          <OpsTable headers={['Name / Trade', 'Site', 'In', 'Out', 'Hrs']} rows={[
-            ['Husband (field owner)', 'Maple Street', <span className="text-[#236b4a]" key="in1">08:00</span>, '15:30', <strong key="hrs1">8.25</strong>],
-            ['—', 'Maple Street', <span className="text-[#236b4a]" key="in2">—</span>, '15:30', <strong key="hrs2">8.15</strong>],
-            ['—', 'Willow Lane', <span className="text-[#236b4a]" key="in3">13:00</span>, '—', '—'],
-            ['Wife (office)', 'Office + field', <span className="text-[#236b4a]" key="in4">08:00</span>, '—', '—'],
-          ]} />
-          <OpsSection title="Site Safety Checklist" icon={ShieldCheck} />
-          <OpsChecklist prefix="site-safety" items={[
-            { label: 'PPE compliance verified', initial: true },
-            { label: 'Fall protection rigged above 6 ft' },
-            { label: 'Trenching above 4 ft shored or sloped' },
-            { label: 'Temporary power grounded / GFI', initial: true },
-            { label: 'Fire extinguishers placed', initial: true },
-            { label: 'First aid kit visible and restocked', initial: true },
-          ]} />
-          <OpsSection title="Equipment Status" icon={Wrench} />
-          <OpsCards prefix="site-equipment" items={[
-            { title: 'Pickup truck', meta: 'Home base · fuel before tomorrow', status: 'Active', tone: 'green' },
-            { title: 'Lawn trailer', meta: 'Willow Lane · load bags and tools', status: 'Active', tone: 'green' },
-            { title: 'Generator (Honda 7000)', meta: 'Westend · Oil change overdue', status: 'Maintenance flag', tone: 'yellow' },
-            { title: 'Mini Excavator', meta: 'Yard · Hydraulic leak on boom', status: 'Down', tone: 'red' },
-          ]} />
-        </div>
-      </OperationsShell>
-    );
-  }
-
-  if (panel === 'materials') {
-    return (
-      <OperationsShell eyebrow="Procurement · Thursday" title="Materials" description="Deliveries, back-orders, and the short list that keeps jobs moving.">
-        <div className="workbook-page workbook-grid !overflow-visible rounded-md">
-          <OpsSection title="Inventory Tracker · Critical Items" icon={BriefcaseBusiness} accent />
-          <OpsTable headers={['Item', 'On site', 'Needed', 'Status']} rows={[
-            ['2x4x10 SPF Premium', '45', '120', <OpsPill key="low" label="Low" tone="yellow" />],
-            ['3/4" Advantech Subfloor', '60', '60', <OpsPill key="good1" label="Good" tone="green" />],
-            ['Tyvek Homewrap (9\')', '0', '2', <OpsPill key="out" label="Out" tone="red" />],
-            ['Simpson H2.5A Ties', '350', '300', <OpsPill key="good2" label="Good" tone="green" />],
-          ]} />
-          <OpsSection title="Delivery Schedule" icon={Truck} />
-          <OpsCards prefix="materials-delivery" items={[
-            { title: 'Local hardware store', meta: 'Door hardware + patch supplies · pickup before 8:00', status: 'Morning window', tone: 'orange' },
-            { title: 'Garden center', meta: '12 yards 3/4" gravel · Dispatch (555) 883-8832', status: '10:30 confirmed', tone: 'green' },
-            { title: 'Paint supplier', meta: 'Exterior primer, 10 gallons · Store (555) 911-1111', status: 'Afternoon', tone: 'stone' },
-          ]} />
-          <OpsSection title="Back-order Alerts" icon={AlertCircle} />
-          <div className="rounded-sm border border-[#e6b9b4] bg-[#fdf0ee] p-4"><div className="flex gap-3"><AlertCircle className="shrink-0 text-[#a32e29]" size={20} /><div><strong className="text-[#7e2521]">Replacement faucet · Pinecrest</strong><p className="mt-1 text-sm text-[#a32e29]">Confirm model before the next customer visit.</p></div></div></div>
-        </div>
-        <div className="workbook-page workbook-grid !overflow-visible rounded-md">
-          <OpsSection title="Purchase Order Log" icon={FileText} accent />
-          <OpsTable headers={['PO#', 'Supplier', 'Amount', 'Status']} rows={[
-            ['14092', 'Local hardware store', '$4,250', <OpsPill key="filled" label="Filled" tone="green" />],
-            ['14093', 'Garden center', '$840', <OpsPill key="partial" label="Partial" tone="yellow" />],
-            ['14094', 'Paint supplier', '$325', <OpsPill key="sent" label="Sent" tone="orange" />],
-            ['14095', 'Ferguson Plumbing', '$1,890', <OpsPill key="draft" label="Draft" tone="stone" />],
-          ]} />
-          <OpsSection title="Waste / Damage Log" icon={TrendingDown} />
-          <OpsCards prefix="materials-waste" items={[
-            { title: '3x sheets 1/2" drywall', meta: 'Riverside · Water damage overnight', status: 'Replace', tone: 'red' },
-            { title: '1x custom cabinet door', meta: 'Westend · Scratched in transit', status: 'RMA requested', tone: 'yellow' },
-          ]} />
-          <OpsSection title="Supplier Contacts" icon={Phone} />
-          <div className="grid gap-2 sm:grid-cols-2">
-            {[
-              ['Local hardware store', 'Mike T. · (555) 012-9932', 'Lumber / hardware'],
-              ['Ferguson', 'Sarah J. · (555) 882-1190', 'Plumbing fixtures'],
-              ['CED Electric', 'Dave · (555) 441-0021', 'Electrical'],
-              ['Garden center', 'Dispatch · (555) 773-8832', 'Aggregates / concrete'],
-            ].map(([name, contact, specialty]) => <div key={name} className="rounded-sm border border-[#ddd5ca] bg-white/55 p-3"><div className="font-bold text-[#c2410c]">{name}</div><div className="label-caps mt-1">{specialty}</div><div className="mt-2 font-mono text-xs text-[#5d5148]">{contact}</div></div>)}
-          </div>
-        </div>
-      </OperationsShell>
-    );
-  }
-
-  if (panel === 'financials') {
-    return (
-      <OperationsShell eyebrow="This week · office desk" title="Money" description="See what has been spent, what customers owe, and which estimates need follow-up.">
-        <div className="workbook-page workbook-grid !overflow-visible rounded-md">
-          <OpsSection title="Job Profit Check" icon={TrendingUp} accent />
-          <OpsTable headers={['Job', 'Labor · act / bud', 'Materials · act / bud', 'Margin']} rows={[
-            ['Maple Street', '$12k / $15k', '$22k / $25k', <span className="font-bold text-[#236b4a]" key="m1">+15%</span>],
-            ['Willow Lane', '$8k / $7.5k', '$4k / $5k', <span className="font-bold text-[#94640d]" key="m2">-2%</span>],
-            ['Pinecrest', '$220 / $250', '$95 / $100', <span className="font-bold text-[#236b4a]" key="m3">On budget</span>],
-          ]} />
-          <OpsSection title="Today’s expenses" icon={DollarSign} />
-          <OpsTable headers={['Date', 'Description', 'Amount', 'Job']} rows={[
-            ['10/21', 'Hardware store · Door parts', '$42.80', 'Maple Street'],
-            ['10/21', 'Fuel · pickup', '$38.00', 'Overhead'],
-            ['10/20', 'Yard waste dump fee', '$18.00', 'Willow Lane'],
-          ]} />
-          <OpsSection title="Extra work" icon={FileSpreadsheet} />
-          <OpsCards prefix="financial-change-order" items={[
-            { title: 'Maple Street · extra trim repair', meta: 'Add trim repair requested by customer · +$85', status: 'Approved', tone: 'green' },
-            { title: 'Willow Lane · haul-away add-on', meta: 'Additional green-waste haul-away · +$45', status: 'Pending', tone: 'yellow' },
-            { title: 'Pinecrest · faucet upgrade', meta: 'Customer-selected fixture upgrade · +$65', status: 'Draft', tone: 'stone' },
-          ]} />
-        </div>
-        <div className="workbook-page workbook-grid !overflow-visible rounded-md">
-          <OpsSection title="Invoices & payments" icon={DollarSign} accent />
-          <OpsTable headers={['Invoice', 'Client / Job', 'Amount', 'Due']} rows={[
-            ['INV-1002', 'Maple Street handyman visit', '$45,000', <span className="text-[#236b4a]" key="paid">Paid</span>],
-            ['INV-1003', 'Willow Lane', '$15,200', <span className="text-[#94640d]" key="pending">10/15</span>],
-            ['INV-1001', 'Pinecrest faucet swap', '$8,500', <span className="font-bold text-[#a32e29]" key="overdue">Overdue</span>],
-          ]} />
-          <div className="mb-6 flex gap-3 rounded-sm border border-[#e6b9b4] bg-[#fdf0ee] p-3 text-sm text-[#7e2521]"><Phone className="shrink-0" size={18} /><span><strong>Follow-up required:</strong> Call Smith regarding INV-1001, 14 days past due.</span></div>
-          <OpsSection title="Owner pay + records" icon={UserCheck} />
-          <OpsChecklist prefix="financial-payroll" items={[
-            { label: 'Review husband’s field hours', meta: 'Maple Street + Willow Lane' },
-            { label: 'Add any missed material receipts', meta: 'Oak Street · waiting on lead' },
-            { label: 'Review mileage and dump fees', initial: true },
-            { label: 'Set aside owner draw / tax records' },
-          ]} />
-          <OpsSection title="Upcoming payments" icon={BriefcaseBusiness} />
-          <OpsCards prefix="financial-retainage" items={[
-            { title: 'Pinecrest · balance due', meta: 'Invoice after faucet swap is complete', status: '$11,000', tone: 'orange' },
-            { title: 'Maple Street handyman visit · 5%', meta: 'Send invoice when customer approves closeout', status: '$12,000', tone: 'green' },
-          ]} />
-        </div>
-      </OperationsShell>
-    );
-  }
-
-  if (panel === 'compliance') {
-    return (
-      <OperationsShell eyebrow="Business records · safety" title="Checklists" description="Keep licenses, insurance, and job-safety basics in one place.">
-        <div className="workbook-page workbook-grid !overflow-visible rounded-md">
-          <OpsSection title="Business renewals" icon={FileText} accent />
-          <OpsCards prefix="compliance-permit" items={[
-            { title: 'General liability insurance', meta: 'Renewal reminder · add policy date', status: 'Active', tone: 'green' },
-            { title: 'Local business registration', meta: 'Keep renewal date in the office calendar', status: 'Inspection pending', tone: 'orange' },
-            { title: 'Vehicle / trailer registration', meta: 'Add expiration date and reminder', status: 'Expiring soon', tone: 'yellow' },
-          ]} />
-          <OpsSection title="Job safety notes" icon={ShieldCheck} />
-          <OpsTable headers={['Date', 'Incident type', 'Site', 'Action']} rows={[
-            ['09/28', 'Minor laceration · first aid', 'Westend', <span className="text-[#236b4a]" key="logged">Logged</span>],
-            ['10/02', 'Near miss · dropped tool', 'Maple Street', <span className="text-[#236b4a]" key="reviewed">Reviewed</span>],
-          ]} />
-          <OpsSection title="Insurance & renewals" icon={BriefcaseBusiness} />
-          <OpsCards prefix="compliance-renewal" items={[
-            { title: 'General liability policy', meta: 'Add carrier + renewal date', status: '145 days', tone: 'green' },
-            { title: 'Local license / registration', meta: 'Add renewal reminder', status: '45 days', tone: 'yellow' },
-          ]} />
-        </div>
-        <div className="workbook-page workbook-grid !overflow-visible rounded-md">
-          <OpsSection title="Occasional helpers" icon={CalendarDays} accent />
-          <OpsCards prefix="compliance-sub" items={[
-            { title: 'Helper / specialist', meta: 'Add a helper only when needed', status: 'On site', tone: 'green' },
-            { title: 'Licensed trade partner', meta: 'Use for work outside your scope', status: 'Scheduled', tone: 'stone' },
-            { title: 'No outside crew scheduled', meta: 'Keep contact information handy', status: 'Delayed', tone: 'red' },
-          ]} />
-          <OpsSection title="Helper records" icon={FileSpreadsheet} />
-          <OpsTable headers={['Helper / vendor', 'Contract', 'W9', 'COI']} rows={[
-            ['Helper / specialist', <CheckCircle2 className="text-[#236b4a]" key="a1" />, <CheckCircle2 className="text-[#236b4a]" key="a2" />, <CheckCircle2 className="text-[#236b4a]" key="a3" />],
-            ['Licensed trade partner', <CheckCircle2 className="text-[#236b4a]" key="v1" />, <CheckCircle2 className="text-[#236b4a]" key="v2" />, <CheckCircle2 className="text-[#236b4a]" key="v3" />],
-            ['No outside crew scheduled', <CheckCircle2 className="text-[#236b4a]" key="p1" />, <XCircle className="text-[#a32e29]" key="p2" />, <CheckCircle2 className="text-[#236b4a]" key="p3" />],
-            ['Occasional helper', <XCircle className="text-[#a32e29]" key="m1" />, <CheckCircle2 className="text-[#236b4a]" key="m2" />, <XCircle className="text-[#a32e29]" key="m3" />],
-          ]} />
-          <div className="mb-6 border border-[#e6b9b4] bg-[#fdf0ee] p-2 text-xs text-[#7e2521]"><strong>ACTION:</strong> Occasional helper needs an updated COI before the next payment.</div>
-          <OpsSection title="Vendor payment notes" icon={ShieldCheck} />
-          <OpsChecklist prefix="compliance-lien" items={[
-            { label: 'Helper / specialist · Riverside foundation', meta: 'Conditional progress · $18,500', initial: true },
-            { label: 'Licensed trade partner · Oak Street rough', meta: 'Unconditional progress · $4,200' },
-            { label: 'Confirm all outside work is paid', meta: 'Final unconditional · $12,000' },
-          ]} />
-        </div>
-      </OperationsShell>
-    );
-  }
-
+  const details: Record<Exclude<PanelId, 'bid' | 'timesheets'>, { eyebrow: string; title: string; description: string; action: string }> = {
+    morning: { eyebrow: 'Today · ready for your first job', title: 'Today', description: 'Add your real visits and office follow-ups as they are booked.', action: 'Your daily schedule will appear here once you add a job.' },
+    site: { eyebrow: 'Field work · no jobs yet', title: 'Field Work', description: 'Keep the field owner’s stops, progress notes, and closeout details together.', action: 'Create an estimate first, then use its job details here.' },
+    materials: { eyebrow: 'Materials · no items yet', title: 'Materials', description: 'Track customer-approved materials, pickups, receipts, and disposal for real jobs.', action: 'Materials will appear here when you add them to a job.' },
+    financials: { eyebrow: 'Money · no activity yet', title: 'Money', description: 'Keep estimate totals, expenses, invoices, and payments tied to actual work.', action: 'Financial activity will appear here after you save an estimate.' },
+    compliance: { eyebrow: 'Checklists · ready when needed', title: 'Checklists', description: 'Use simple safety, access, and closeout checks for each real visit.', action: 'No checklists have been added yet.' },
+    clients: { eyebrow: 'Customer care · no customers yet', title: 'Clients', description: 'Keep customer contact, estimate follow-up, and closeout notes in one place.', action: 'Customers will appear here after you create your first estimate.' },
+  };
+  const detail = details[panel as Exclude<PanelId, 'bid' | 'timesheets'>];
   return (
-    <OperationsShell eyebrow="Customer care · closeout" title="Clients" description="Keep customer messages, follow-ups, and closeout notes together.">
-      <div className="workbook-page workbook-grid !overflow-visible rounded-md">
-        <OpsSection title="Client Communications" icon={Phone} accent />
-        <OpsCards prefix="clients-communication" items={[
-          { title: 'Sarah · Maple Street', meta: 'Last contact: Yesterday, 4:30 PM · Email', status: 'Awaiting reply', tone: 'yellow', detail: 'Estimate sent. Waiting for approval on the added trim repair.' },
-          { title: 'Mark · Willow Lane', meta: 'Last contact: Today, 9:15 AM · Phone', status: 'Resolved', tone: 'green', detail: 'Cleanup is scheduled. Send the arrival text before leaving.' },
-        ]} />
-        <OpsSection title="Customer follow-ups" icon={AlertCircle} />
-        <OpsCards prefix="clients-rfi" items={[
-          { title: 'Maple Street · trim add-on', meta: 'Customer approval needed before the next visit', status: 'Action', tone: 'red', detail: 'Confirm the $85 add-on before doing the extra work.' },
-          { title: 'Pinecrest · fixture choice', meta: 'Sent to customer', status: 'Open', tone: 'orange', detail: 'Confirm the replacement faucet model.' },
-        ]} />
-        <OpsSection title="Closeout checklist" icon={ClipboardCheck} />
-        <OpsChecklist prefix="clients-punch" items={[
-          { label: 'Send finished photos to Maple Street customer', meta: 'Maple Street · final', initial: true },
-          { label: 'Collect final approval / payment' },
-          { label: 'Confirm gate, tools, and cleanup at Willow Lane' },
-        ]} />
+    <main className="mx-auto max-w-[1600px] p-3 pb-16 md:p-7 md:pb-20">
+      <div className="mb-5 rounded-sm border border-[#c9c0b5] bg-[#f7f2ea] px-4 py-3 text-sm text-[#5d5148]"><strong>Ready for your real work.</strong> This area is empty until you add your own jobs and customers.</div>
+      <div className="workbook-page workbook-grid rounded-md p-8 md:p-14">
+        <div className="mx-auto flex min-h-[360px] max-w-2xl flex-col items-center justify-center text-center">
+          <div className="mb-4 rounded-full border border-[#d3cbc0] bg-white/70 p-4 text-[#c2410c]"><ClipboardCheck size={30} /></div>
+          <div className="label-caps text-[#c2410c]">{detail.eyebrow}</div>
+          <h1 className="mt-2 font-display text-4xl font-bold tracking-[-0.05em] text-[#29231f] md:text-6xl">{detail.title}</h1>
+          <p className="mt-4 max-w-xl text-base leading-7 text-[#786e66]">{detail.description}</p>
+          <p className="mt-8 rounded-sm border border-dashed border-[#b9afa2] bg-white/50 px-5 py-4 font-mono text-xs uppercase tracking-wide text-[#8a7e73]">{detail.action}</p>
+        </div>
       </div>
-      <div className="workbook-page workbook-grid !overflow-visible rounded-md">
-        <OpsSection title="End of day" icon={CheckCircle2} accent />
-        <h3 className="mb-2 font-bold uppercase tracking-wider text-[#51463e]">Truck, tools & job closeout</h3>
-        <OpsChecklist prefix="clients-security" items={[
-          { label: 'Tools and materials back in the truck' },
-          { label: 'Trailer and ladders secured' },
-          { label: 'Gate / access left as found' },
-          { label: 'Work area left safe and tidy' },
-        ]} />
-        <h3 className="mb-2 mt-5 font-bold uppercase tracking-wider text-[#51463e]">Office handoff</h3>
-        <OpsChecklist prefix="clients-admin" items={[
-          { label: 'Hours and expenses entered' },
-          { label: 'Before / after photos saved' },
-          { label: 'Field hours reviewed' },
-          { label: "Tomorrow’s customer window confirmed" },
-        ]} />
-        <OpsSection title="Incidents / Delays / Notes" icon={FileText} />
-        <textarea data-testid="textarea-eod-notes" rows={5} className="planner-input w-full resize-none rounded-sm px-3 py-3 text-sm" placeholder="Log customer notes, extra work, receipts, or anything to remember..." />
-        <button data-testid="button-day-complete" type="button" className="action-primary mt-5 w-full py-3"><CheckCircle2 size={18} /> Day complete</button>
-      </div>
-    </OperationsShell>
+    </main>
   );
 }
-
 function TimesheetsPanel({
   entries,
   setEntries,
@@ -1171,7 +889,7 @@ function BidBuilder({
         {draft.status === 'accepted' && <p className="mb-4 rounded-sm border border-[#a9cfba] bg-[#edf8f0] px-3 py-2 text-xs font-medium text-[#236b4a]">This accepted estimate is locked to protect the accepted price. Create a new estimate if the scope or pricing needs to change.</p>}
 
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Job / estimate name" value={draft.jobName} onChange={(value) => update('jobName', value)} placeholder="Maple Avenue repair" />
+          <Field label="Job / estimate name" value={draft.jobName} onChange={(value) => update('jobName', value)} placeholder="Example: fence repair" />
           <Field label="Client / property owner" value={draft.client} onChange={(value) => update('client', value)} placeholder="Name or company" />
           <Field label="Service address" value={draft.address} onChange={(value) => update('address', value)} placeholder="Street, city, ZIP" />
           <Field label="Customer email for estimate delivery" type="email" value={draft.customerEmail} onChange={(value) => update('customerEmail', value)} placeholder="customer@example.com" />
@@ -1387,7 +1105,7 @@ export function ContractorPlanner({ onSignOut }: { onSignOut?: () => void }) {
   const [isEstimateLoading, setIsEstimateLoading] = useState(true);
   const [isSavingEstimate, setIsSavingEstimate] = useState(false);
   const [isSendingEstimate, setIsSendingEstimate] = useState(false);
-  const [timesheets, setTimesheets] = useState<TimesheetEntry[]>(() => readStorage('contractor-planner-timesheets', INITIAL_TIMESHEETS));
+  const [timesheets, setTimesheets] = useState<TimesheetEntry[]>(() => readStorage<TimesheetEntry[]>('contractor-planner-timesheets', INITIAL_TIMESHEETS).filter((entry) => !['time-1', 'time-2'].includes(entry.id)));
   const [invoices, setInvoices] = useState<Invoice[]>(() => readStorage<Partial<Invoice>[]>('contractor-planner-invoices', []).map(normalizeInvoice));
 
   const refreshEstimateInbox = async () => {
