@@ -103,6 +103,7 @@ export interface SendEstimateApprovalEmailInput {
   currency: string;
   approvalUrl: string;
   scopeSummary: string;
+  fixedPriceStatement: string;
 }
 
 export interface SentEstimateApprovalEmailMetadata {
@@ -215,12 +216,17 @@ export function createEstimateApprovalEmail(
   const estimateNumber = requiredText(input.estimateNumber, "estimateNumber");
   const jobTitle = requiredText(input.jobTitle, "jobTitle");
   const scopeSummary = requiredText(input.scopeSummary, "scopeSummary");
+  const fixedPriceStatement = requiredText(input.fixedPriceStatement, "fixedPriceStatement");
   const currency = requireCurrency(input.currency);
   const total = formatCurrency(input.totalCents, currency);
   const approvalUrl = resolveApprovalUrl(input.approvalUrl, configuration.publicAppUrl);
-  const subject = `Estimate ${singleLine(estimateNumber)} ready for approval — ${singleLine(jobTitle)}`;
+  const brandLogoUrl = new URL("/solo-stone-services-logo.png", configuration.publicAppUrl).toString();
+  const subject = `Solo Stone Services estimate ${singleLine(estimateNumber)} ready for approval — ${singleLine(jobTitle)}`;
 
   const text = [
+    "SOLO STONE SERVICES",
+    "Fixed-price estimate",
+    "",
     `Hello ${customerName},`,
     "",
     `Your estimate ${estimateNumber} for ${jobTitle} is ready for review.`,
@@ -228,6 +234,8 @@ export function createEstimateApprovalEmail(
     "",
     "Scope summary:",
     scopeSummary,
+    "",
+    fixedPriceStatement,
     "",
     `Review and approve your estimate: ${approvalUrl}`,
     "",
@@ -241,19 +249,27 @@ export function createEstimateApprovalEmail(
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Estimate ${escapeHtml(estimateNumber)} ready for approval</title>
   </head>
-  <body style="margin:0;padding:0;background:#f5f7fa;color:#1f2937;font-family:Arial,sans-serif;line-height:1.5;">
-    <main style="max-width:640px;margin:0 auto;padding:32px 20px;">
-      <section style="background:#ffffff;border:1px solid #e5e7eb;border-radius:12px;padding:32px;">
+  <body style="margin:0;padding:0;background:#e6e2db;color:#29231f;font-family:Arial,sans-serif;line-height:1.6;">
+    <main style="max-width:640px;margin:0 auto;padding:28px 16px;">
+      <section style="overflow:hidden;background:#ffffff;border:1px solid #d3cbc0;border-radius:4px;">
+        <header style="display:flex;align-items:center;gap:16px;padding:20px 24px;background:#29231f;border-bottom:4px solid #c2410c;">
+          <img src="${escapeHtml(brandLogoUrl)}" alt="Solo Stone Services" width="64" height="64" style="display:block;width:64px;height:64px;object-fit:contain;background:#171914;border-radius:3px;">
+          <div><div style="color:#f4eee5;font-size:18px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;">Solo Stone Services</div><div style="margin-top:4px;color:#b9afa2;font-size:12px;letter-spacing:.12em;text-transform:uppercase;">Fixed-price estimate</div></div>
+        </header>
+        <div style="padding:28px 24px;">
         <p style="margin:0 0 20px;">Hello ${escapeHtml(customerName)},</p>
-        <h1 style="margin:0 0 16px;font-size:24px;line-height:1.25;color:#111827;">Your estimate is ready for approval</h1>
+        <h1 style="margin:0 0 16px;font-size:24px;line-height:1.25;color:#29231f;">Your estimate is ready for approval</h1>
         <p style="margin:0 0 24px;">Estimate <strong>${escapeHtml(estimateNumber)}</strong> for <strong>${escapeHtml(jobTitle)}</strong></p>
-        <p style="margin:0 0 24px;font-size:20px;"><strong>Total: ${escapeHtml(total)}</strong></p>
-        <h2 style="margin:0 0 8px;font-size:16px;color:#111827;">Scope summary</h2>
+        <div style="margin:0 0 24px;padding:16px;border:2px solid #64743b;background:#f4eee5;text-align:right;"><div style="color:#64743b;font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;">Fixed job price</div><strong style="display:block;margin-top:4px;color:#29231f;font-size:28px;">${escapeHtml(total)}</strong></div>
+        <h2 style="margin:0 0 8px;font-size:16px;color:#29231f;">Scope summary</h2>
         <p style="margin:0 0 28px;white-space:pre-wrap;">${escapeHtml(scopeSummary)}</p>
+        <div style="margin:0 0 28px;padding:14px 16px;border-left:4px solid #64743b;background:#f4eee5;color:#5d5148;font-size:13px;">${escapeHtml(fixedPriceStatement)}</div>
         <p style="margin:0 0 28px;text-align:center;">
-          <a href="${escapeHtml(approvalUrl)}" style="display:inline-block;padding:14px 22px;background:#0f766e;color:#ffffff;text-decoration:none;font-weight:700;border-radius:6px;">Review &amp; approve estimate</a>
+          <a href="${escapeHtml(approvalUrl)}" style="display:inline-block;padding:14px 22px;background:#64743b;color:#ffffff;text-decoration:none;font-weight:700;border-radius:3px;">Review &amp; approve estimate</a>
         </p>
-        <p style="margin:0;color:#4b5563;font-size:13px;">If the button does not work, copy and paste this link into your browser:<br><a href="${escapeHtml(approvalUrl)}" style="color:#0f766e;word-break:break-all;">${escapeHtml(approvalUrl)}</a></p>
+        <p style="margin:0;color:#786e66;font-size:13px;">If the button does not work, copy and paste this link into your browser:<br><a href="${escapeHtml(approvalUrl)}" style="color:#64743b;word-break:break-all;">${escapeHtml(approvalUrl)}</a></p>
+        </div>
+        <footer style="padding:14px 24px;border-top:1px solid #d3cbc0;background:#f4eee5;color:#786e66;font-size:11px;">Solo Stone Services · Fixed-price estimate approval</footer>
       </section>
     </main>
   </body>

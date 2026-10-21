@@ -96,7 +96,7 @@ export function EstimateApproval({ token }: { token: string }) {
     <main className="planner-app min-h-screen bg-[#eee8df] px-3 py-6 text-[#29231f] md:px-7 md:py-10">
       <div className="mx-auto max-w-3xl">
         <header className="mb-4 flex items-center justify-between gap-4 border-b-4 border-[#c2410c] bg-[#29231f] px-5 py-4 text-[#f4eee5] shadow-xl md:px-7">
-          <div><div className="font-display text-lg font-bold uppercase tracking-[0.08em]">Solo Stone Services</div><div className="mt-1 font-mono text-[10px] uppercase tracking-widest text-[#b9afa2]">Fixed-price estimate approval</div></div>
+          <div className="flex items-center gap-3"><img src="/solo-stone-services-logo.png" alt="Solo Stone Services logo" className="size-14 shrink-0 rounded-sm bg-[#171914] p-1 object-contain" /><div><div className="font-display text-lg font-bold uppercase tracking-[0.08em]">Solo Stone Services</div><div className="mt-1 font-mono text-[10px] uppercase tracking-widest text-[#b9afa2]">Fixed-price estimate approval</div></div></div>
           <div className="text-right"><div className="font-mono text-sm">{estimate.estimateNumber}</div><div className="font-mono text-[10px] text-[#b9afa2]">VERSION {estimate.versionNumber}</div></div>
         </header>
 

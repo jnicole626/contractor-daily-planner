@@ -614,6 +614,7 @@ router.post("/estimates/:estimateId/send", requirePrivateAuth, async (req: Reque
       totalCents: estimateVersions.totalCents,
       currency: estimateVersions.currency,
       scopeSummary: estimateVersions.scopeSummary,
+      fixedPriceStatement: estimateVersions.fixedPriceStatement,
       jobId: jobs.id,
       jobNumber: jobs.jobNumber,
       jobTitle: jobs.title,
@@ -647,6 +648,7 @@ router.post("/estimates/:estimateId/send", requirePrivateAuth, async (req: Reque
         totalCents: estimateVersions.totalCents,
         currency: estimateVersions.currency,
         scopeSummary: estimateVersions.scopeSummary,
+        fixedPriceStatement: estimateVersions.fixedPriceStatement,
         jobId: jobs.id,
         jobNumber: jobs.jobNumber,
         jobTitle: jobs.title,
@@ -673,6 +675,7 @@ router.post("/estimates/:estimateId/send", requirePrivateAuth, async (req: Reque
         currency: current.currency.trim(),
         approvalUrl: getApprovalPath(token),
         scopeSummary: current.scopeSummary,
+        fixedPriceStatement: current.fixedPriceStatement,
       });
 
       if (emailResult.rejected?.some((email) => email.toLowerCase() === current.customerEmail!.toLowerCase())

@@ -457,6 +457,7 @@
 .planner-app .planner-input:focus { border-color: #64743b; box-shadow: 0 0 0 2px rgba(100, 116, 59, .16); }
 
 .print-invoice-only { display: none; }
+.customer-estimate-only { display: none; }
 
 @media (max-width: 767px) {
   .workbook-page {
@@ -489,6 +490,36 @@
   body[data-print-target="estimate"] .print-estimate input,
   body[data-print-target="estimate"] .print-estimate select,
   body[data-print-target="estimate"] .print-estimate textarea { border: 0 !important; background: transparent !important; box-shadow: none !important; color: #111 !important; }
+  body[data-print-target="estimate"] .print-estimate { display: none !important; }
+  body[data-print-target="estimate"] .customer-estimate-only { display: block !important; width: 100% !important; max-width: none !important; padding: 0 !important; margin: 0 !important; }
+  body[data-print-target="estimate"] [data-testid="status-estimate-server-error"] { display: none !important; }
+  .solo-doc { max-width: none !important; color: #29231f !important; font-family: Arial, sans-serif !important; }
+  .solo-doc-header { display: flex !important; justify-content: space-between !important; align-items: center !important; gap: 24px !important; border-bottom: 4px solid #c2410c !important; padding: 0 0 18px !important; }
+  .solo-doc-brand { display: flex !important; align-items: center !important; gap: 14px !important; }
+  .solo-doc-logo { display: block !important; max-width: 100px !important; max-height: 94px !important; object-fit: contain !important; }
+  .solo-doc-company { font-size: 17px !important; font-weight: 700 !important; letter-spacing: .08em !important; text-transform: uppercase !important; }
+  .solo-doc-kicker, .solo-doc-label { color: #64743b !important; font-size: 10px !important; font-weight: 700 !important; letter-spacing: .14em !important; text-transform: uppercase !important; }
+  .solo-doc-number { text-align: right !important; color: #786e66 !important; font-size: 12px !important; line-height: 1.7 !important; }
+  .solo-doc-number strong { display: block !important; color: #29231f !important; font-size: 14px !important; }
+  .solo-doc-overview { display: flex !important; justify-content: space-between !important; align-items: flex-start !important; gap: 24px !important; margin: 24px 0 !important; }
+  .solo-doc-party { color: #5d5148 !important; font-size: 13px !important; line-height: 1.7 !important; }
+  .solo-doc-party strong { display: block !important; color: #29231f !important; font-size: 16px !important; }
+  .solo-doc-price { min-width: 220px !important; padding: 14px 16px !important; border: 2px solid #64743b !important; background: #f4eee5 !important; text-align: right !important; }
+  .solo-doc-price span { display: block !important; color: #64743b !important; font-size: 10px !important; font-weight: 700 !important; letter-spacing: .13em !important; text-transform: uppercase !important; }
+  .solo-doc-price strong { display: block !important; margin-top: 4px !important; font-size: 26px !important; }
+  .solo-doc-price small, .solo-doc-table small { display: block !important; margin-top: 3px !important; color: #786e66 !important; font-size: 10px !important; }
+  .solo-doc h1 { margin: 26px 0 6px !important; font-size: 29px !important; line-height: 1.15 !important; }
+  .solo-doc h2 { margin: 24px 0 9px !important; padding-bottom: 6px !important; border-bottom: 2px solid #29231f !important; color: #29231f !important; font-size: 12px !important; letter-spacing: .13em !important; text-transform: uppercase !important; }
+  .solo-doc p { margin: 0 !important; color: #5d5148 !important; font-size: 13px !important; line-height: 1.65 !important; white-space: pre-wrap !important; }
+  .solo-doc-table { width: 100% !important; margin-top: 10px !important; border-collapse: collapse !important; font-size: 12px !important; }
+  .solo-doc-table th, .solo-doc-table td { padding: 10px 8px !important; border-bottom: 1px solid #ddd5ca !important; text-align: left !important; vertical-align: top !important; }
+  .solo-doc-table th { background: #eee8df !important; color: #786e66 !important; font-size: 10px !important; letter-spacing: .1em !important; text-transform: uppercase !important; }
+  .solo-doc-table th:last-child, .solo-doc-table td:last-child { text-align: right !important; }
+  .solo-doc-total { display: flex !important; justify-content: space-between !important; align-items: center !important; margin-top: 14px !important; padding: 13px 14px !important; border-top: 2px solid #29231f !important; background: #f4eee5 !important; font-weight: 700 !important; }
+  .solo-doc-total strong { font-size: 20px !important; }
+  .solo-doc-terms { margin-top: 20px !important; padding: 14px 16px !important; border-left: 4px solid #64743b !important; background: #f4eee5 !important; }
+  .solo-doc-footer { margin-top: 26px !important; padding-top: 12px !important; border-top: 1px solid #d3cbc0 !important; color: #786e66 !important; font-size: 10px !important; line-height: 1.6 !important; }
+  .solo-doc-invoice-note { margin-top: 16px !important; padding: 13px !important; background: #f4eee5 !important; color: #5d5148 !important; font-size: 12px !important; line-height: 1.6 !important; }
   body[data-print-target="timesheets"] .planner-app > main:not(.print-timesheets) { display: none !important; }
   body[data-print-target="timesheets"] .print-timesheets { display: block !important; width: 100% !important; max-width: none !important; padding: 0 !important; margin: 0 !important; }
   body[data-print-target="timesheets"] .print-timesheets .workbook-paper { border: 1px solid #bbb !important; }
