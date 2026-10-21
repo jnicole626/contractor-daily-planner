@@ -1158,7 +1158,6 @@ function BidBuilder({
 
   return (
     <div className="workbook-page workbook-grid rounded-l-md">
-      <div className="absolute right-7 top-5 hidden font-mono text-[10px] font-bold tracking-[0.2em] text-[#a39990] md:block">PAGE 13</div>
       <fieldset disabled={draft.status === 'accepted'} className="min-w-0 max-w-2xl border-0 p-0 disabled:cursor-not-allowed">
         <SectionRule title="Bid Generator" icon={Calculator} accent />
         <div className="mb-5 flex items-start justify-between gap-4">
@@ -1300,7 +1299,6 @@ function EstimateSummary({
 
   return (
     <div className="workbook-page workbook-grid rounded-r-md">
-      <div className="absolute left-7 top-5 hidden font-mono text-[10px] font-bold tracking-[0.2em] text-[#a39990] md:block">PAGE 14</div>
       <div className="max-w-2xl">
         <div className="flex items-start justify-between gap-4">
           <div>
