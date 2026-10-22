@@ -2,7 +2,7 @@
  * Provider-neutral mail boundary for estimate approval notifications.
  *
  * This module deliberately does not import an SMTP client. Register an adapter during
- * application bootstrap with `setEstimateApprovalEmailTransport`; that adapter can wrap
+ * application bootstrap with `setEstimateEmailTransport`; that adapter can wrap
  * any SMTP provider/library and must return the provider's delivery receipt. This keeps
  * credentials and provider-specific setup out of route handlers.
  */
@@ -49,7 +49,7 @@ export class MailerConfigurationError extends Error {
 export class MailerTransportNotConfiguredError extends Error {
   constructor() {
     super(
-      "No estimate approval mail transport is configured. Register a provider-neutral SMTP adapter with setEstimateApprovalEmailTransport before sending. " +
+      "No estimate email transport is configured. Register a provider-neutral SMTP adapter with setEstimateEmailTransport before sending. " +
         environmentHelp(),
     );
     this.name = "MailerTransportNotConfiguredError";
@@ -94,11 +94,11 @@ export interface MailTransportReceipt {
  * Minimal adapter contract. For example, an SMTP library's `sendMail` call can be
  * wrapped here without leaking that library into routes or mail templates.
  */
-export interface EstimateApprovalEmailTransport {
+export interface EstimateEmailTransport {
   send(message: OutboundEmail): Promise<MailTransportReceipt>;
 }
 
-export interface SendEstimateApprovalEmailInput {
+export interface SendEstimateEmailInput {
   to: string;
   customerName: string;
   estimateNumber: string;
@@ -110,7 +110,7 @@ export interface SendEstimateApprovalEmailInput {
   attachments?: MailAttachment[];
 }
 
-export interface SentEstimateApprovalEmailMetadata {
+export interface SentEstimateEmailMetadata {
   to: string;
   from: string;
   subject: string;
@@ -121,14 +121,14 @@ export interface SentEstimateApprovalEmailMetadata {
   response?: string;
 }
 
-let registeredTransport: EstimateApprovalEmailTransport | undefined;
+let registeredTransport: EstimateEmailTransport | undefined;
 
 /**
  * Register the application's SMTP/provider adapter at startup. Passing `undefined`
  * clears the adapter, which is useful for shutdown and isolated tests.
  */
-export function setEstimateApprovalEmailTransport(
-  transport: EstimateApprovalEmailTransport | undefined,
+export function setEstimateEmailTransport(
+  transport: EstimateEmailTransport | undefined,
 ): void {
   registeredTransport = transport;
 }
@@ -175,14 +175,14 @@ export function getSmtpMailerConfiguration(
  * Sends an estimate approval message through the adapter registered at application
  * bootstrap. It never logs secrets or catches/suppresses a provider send failure.
  */
-export async function sendEstimateApprovalEmail(
-  input: SendEstimateApprovalEmailInput,
-): Promise<SentEstimateApprovalEmailMetadata> {
+export async function sendEstimateEmail(
+  input: SendEstimateEmailInput,
+): Promise<SentEstimateEmailMetadata> {
   const configuration = getSmtpMailerConfiguration();
   const transport = registeredTransport;
   if (!transport) throw new MailerTransportNotConfiguredError();
 
-  const message = createEstimateApprovalEmail(input, configuration);
+  const message = createEstimateEmail(input, configuration);
   const receipt = await transport.send(message);
 
   return {
@@ -198,8 +198,8 @@ export async function sendEstimateApprovalEmail(
 }
 
 /** Builds the multipart-ready content used by the registered transport. */
-export function createEstimateApprovalEmail(
-  input: SendEstimateApprovalEmailInput,
+export function createEstimateEmail(
+  input: SendEstimateEmailInput,
   configuration: Pick<SmtpMailerConfiguration, "fromEmail">,
 ): OutboundEmail {
   const to = requireEmailAddress(input.to, "to");

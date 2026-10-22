@@ -46,7 +46,6 @@ export interface EstimateActionResult {
   jobNumber: string;
   status: "draft" | "sent";
   totalCents: number;
-  approvalPath: string | null;
 }
 
 export interface ManagedEstimate {
@@ -93,41 +92,6 @@ export interface EmailEstimateResult {
   status: "sent";
   sentTo: string;
   sentAt: string;
-}
-
-export interface PublicEstimate {
-  estimateId: string;
-  estimateNumber: string;
-  estimateStatus: string;
-  versionId: string;
-  versionNumber: number;
-  versionStatus: EstimateVersionStatus;
-  pricingMethod: "fixed_price";
-  serviceType: string;
-  jobTitle: string;
-  jobNumber: string;
-  customerName: string;
-  propertyAddress: string;
-  scopeSummary: string;
-  exclusions: string | null;
-  assumptions: string | null;
-  lineItems: FixedPriceLineItem[];
-  currency: string;
-  subtotalCents: number;
-  discountCents: number;
-  taxCents: number;
-  totalCents: number;
-  depositDueCents: number;
-  paymentTerms: string | null;
-  scheduleTerms: string | null;
-  fixedPriceStatement: string;
-  expirationDate: string | null;
-  sentAt: string | null;
-  acceptedAt: string | null;
-  acceptedByName: string | null;
-  declinedAt: string | null;
-  declinedByName: string | null;
-  declineReason: string | null;
 }
 
 async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
@@ -178,22 +142,4 @@ export async function getManagedEstimates(): Promise<ManagedEstimate[]> {
 
 export function getSavedEstimate(estimateId: string) {
   return apiRequest<SavedEstimate>(`/api/estimates/${encodeURIComponent(estimateId)}`);
-}
-
-export function getPublicEstimate(token: string) {
-  return apiRequest<PublicEstimate>(`/api/estimates/public/${encodeURIComponent(token)}`);
-}
-
-export function acceptPublicEstimate(token: string, input: { signatureName: string; email: string; agreed: true }) {
-  return apiRequest<{ accepted: true; acceptedAt: string; signatureName: string }>(`/api/estimates/public/${encodeURIComponent(token)}/accept`, {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
-}
-
-export function declinePublicEstimate(token: string, input: { name: string; reason: string }) {
-  return apiRequest<{ declined: true; declinedAt: string }>(`/api/estimates/public/${encodeURIComponent(token)}/decline`, {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
 }

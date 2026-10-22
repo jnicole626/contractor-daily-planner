@@ -48,7 +48,7 @@ export function PrivateLogin({ onSignedIn }: PrivateLoginProps) {
           {errorMessage && <p role="alert" className="flex items-center gap-2 rounded-lg bg-destructive/10 p-3 text-sm text-destructive"><AlertCircle size={17} />{errorMessage}</p>}
           <button type="submit" disabled={isSubmitting || !email || !password} className="w-full rounded-xl bg-primary px-4 py-3 font-extrabold text-primary-foreground hover:opacity-90 disabled:opacity-50">{isSubmitting ? 'Signing in…' : 'Sign in'}</button>
         </form>
-        <p className="mt-5 flex items-center gap-2 text-xs leading-5 text-muted-foreground"><ShieldCheck size={15} className="shrink-0 text-primary" />Customer estimate approvals use separate, estimate-specific links.</p>
+        <p className="mt-5 flex items-center gap-2 text-xs leading-5 text-muted-foreground"><ShieldCheck size={15} className="shrink-0 text-primary" />Customers receive estimate documents by email for signature and reply.</p>
       </section>
     </main>
   );

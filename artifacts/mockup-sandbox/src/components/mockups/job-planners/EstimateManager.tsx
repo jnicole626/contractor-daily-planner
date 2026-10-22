@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { AlertCircle, CheckCircle2, FileText, Mail, Plus, RefreshCw, RotateCcw, ShieldOff } from "lucide-react";
+import { AlertCircle, CheckCircle2, FileText, Mail, Plus, RefreshCw, RotateCcw } from "lucide-react";
 import {
   getManagedEstimates,
   getEstimateVersions,
-  revokeEstimateApproval,
   sendSavedEstimateByEmail,
   type ManagedEstimate,
   type EstimateVersionHistoryItem,
@@ -54,21 +53,7 @@ export function EstimateManager() {
     }
   };
 
-  const revoke = async (estimate: ManagedEstimate) => {
-    if (!window.confirm(`Revoke the customer approval link for ${estimate.estimateNumber}? The link will stop working.`)) return;
-    setBusyId(estimate.estimateId);
-    setMessage("");
-    setError("");
-    try {
-      await revokeEstimateApproval(estimate.estimateId);
-      setMessage(`Approval link for ${estimate.estimateNumber} was revoked.`);
-      await reload();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not revoke the approval link.");
-    } finally {
-      setBusyId(null);
-    }
-  };
+
 
   const toggleHistory = async (estimateId: string) => {
     if (historyFor === estimateId) { setHistoryFor(null); return; }
@@ -82,7 +67,7 @@ export function EstimateManager() {
     <main className="min-h-screen bg-[#f3f1eb] px-4 py-10 text-stone-900 sm:px-6">
       <div className="mx-auto max-w-6xl">
         <header className="flex flex-wrap items-end justify-between gap-4">
-          <div><p className="text-xs font-black uppercase tracking-[0.2em] text-emerald-800">SoloStone Services</p><h1 className="mt-2 text-3xl font-black">Estimate inbox</h1><p className="mt-2 max-w-2xl text-sm text-stone-600">Find drafts, see customer responses, resend an approval email, or close an outstanding approval link.</p></div>
+          <div><p className="text-xs font-black uppercase tracking-[0.2em] text-emerald-800">SoloStone Services</p><h1 className="mt-2 text-3xl font-black">Estimate inbox</h1><p className="mt-2 max-w-2xl text-sm text-stone-600">Find drafts, resend estimate documents, and review estimate history.</p></div>
           <div className="flex gap-2"><button type="button" onClick={() => void reload()} className="inline-flex items-center gap-2 rounded-xl border border-stone-300 bg-white px-4 py-3 text-sm font-bold"><RefreshCw size={16} />Refresh</button><button type="button" onClick={() => navigate("/estimates/new")} className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-3 text-sm font-bold text-white"><Plus size={17} />New estimate</button></div>
         </header>
 
@@ -93,7 +78,6 @@ export function EstimateManager() {
         ) : (
           <div className="mt-7 space-y-4">
             {estimates.map((estimate) => {
-              const openForApproval = ["sent", "viewed"].includes(estimate.versionStatus);
               const isAccepted = estimate.versionStatus === "accepted";
               const isDraft = estimate.versionStatus === "draft";
               const busy = busyId === estimate.estimateId;
@@ -109,8 +93,7 @@ export function EstimateManager() {
                   </div>
                   <div className="mt-4 flex flex-wrap gap-2 border-t border-stone-100 pt-4">
                     {isDraft ? <button type="button" onClick={() => navigate(`/estimates/${estimate.estimateId}/edit`)} className="rounded-lg bg-stone-800 px-3 py-2 text-sm font-bold text-white">Continue draft</button> : !isAccepted && <button type="button" onClick={() => navigate(`/estimates/${estimate.estimateId}/edit`)} className="rounded-lg bg-stone-800 px-3 py-2 text-sm font-bold text-white"><RotateCcw className="mr-1 inline" size={15} />Create revision</button>}
-                    {openForApproval && <button type="button" disabled={busy} onClick={() => void resend(estimate)} className="rounded-lg border border-stone-300 px-3 py-2 text-sm font-bold disabled:opacity-50"><Mail className="mr-1 inline" size={15} />{busy ? "Sending…" : "Resend email"}</button>}
-                    {openForApproval && <button type="button" disabled={busy} onClick={() => void revoke(estimate)} className="rounded-lg border border-red-200 px-3 py-2 text-sm font-bold text-red-800 disabled:opacity-50"><ShieldOff className="mr-1 inline" size={15} />Revoke link</button>}
+                    {(estimate.versionStatus === "sent" || estimate.versionStatus === "viewed") && <button type="button" disabled={busy} onClick={() => void resend(estimate)} className="rounded-lg border border-stone-300 px-3 py-2 text-sm font-bold disabled:opacity-50"><Mail className="mr-1 inline" size={15} />{busy ? "Sending…" : "Resend documents"}</button>}
                     <button type="button" onClick={() => void toggleHistory(estimate.estimateId)} className="rounded-lg border border-stone-300 px-3 py-2 text-sm font-bold">{historyFor === estimate.estimateId ? "Hide version history" : "Version history"}</button>
                     {isAccepted && <button type="button" onClick={() => navigate(`/jobs/${estimate.jobId}`)} className="rounded-lg border border-emerald-300 px-3 py-2 text-sm font-bold text-emerald-900">Manage approved job</button>}
                   </div>

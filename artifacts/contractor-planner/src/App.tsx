@@ -1,19 +1,15 @@
 import { useEffect, useState } from 'react';
 import { ContractorPlanner } from '@/components/contractor-planner';
-import { EstimateApproval } from '@/components/estimate-approval';
 import { PrivateLogin } from '@/components/private-login';
 import { checkPrivateSession, signOut } from '@/lib/auth-actions';
 
 type AuthState = 'checking' | 'signed-in' | 'signed-out' | 'unavailable';
 
 function App() {
-  const approvalMatch = window.location.pathname.match(/^\/approval\/([^/]+)\/?$/);
-  const approvalToken = approvalMatch ? decodeURIComponent(approvalMatch[1]) : '';
   const [authState, setAuthState] = useState<AuthState>('checking');
   const [authError, setAuthError] = useState('');
 
   useEffect(() => {
-    if (approvalToken) return;
     let active = true;
     checkPrivateSession()
       .then((authenticated) => {
@@ -25,11 +21,7 @@ function App() {
         setAuthError(error instanceof Error ? error.message : 'The app server could not be reached.');
       });
     return () => { active = false; };
-  }, [approvalToken]);
-
-  if (approvalToken) {
-    return <EstimateApproval token={approvalToken} />;
-  }
+  }, []);
 
   if (authState === 'checking') {
     return <main className="grid min-h-screen place-items-center bg-background text-muted-foreground">Checking private session…</main>;

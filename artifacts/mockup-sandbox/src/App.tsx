@@ -3,9 +3,7 @@ import { useEffect, useState, type ComponentType } from "react";
 import { modules as discoveredModules } from "./.generated/mockup-components";
 import { DispatchBoard } from "@/components/mockups/job-planners/DispatchBoard";
 import { EstimateBuilder } from "@/components/mockups/job-planners/EstimateBuilder";
-import { EstimateApproval } from "@/components/mockups/job-planners/EstimateApproval";
 import { EstimateManager } from "@/components/mockups/job-planners/EstimateManager";
-import { ChangeOrderApproval } from "@/components/mockups/job-planners/ChangeOrderApproval";
 import { ServicePlans } from "@/components/mockups/job-planners/ServicePlans";
 import { TeamManager } from "@/components/mockups/job-planners/TeamManager";
 import { JobOperations } from "@/components/mockups/job-planners/JobOperations";
@@ -165,8 +163,6 @@ function App() {
   const localPath = basePath && pathname.startsWith(basePath)
     ? pathname.slice(basePath.length) || "/"
     : pathname;
-  const approvalMatch = localPath.match(/^\/approval\/([^/]+)\/?$/);
-  const changeOrderMatch = localPath.match(/^\/change-order\/([^/]+)\/?$/);
   const previewPath = getPreviewPath();
 
   useEffect(() => {
@@ -183,12 +179,6 @@ function App() {
     return () => { active = false; };
   }, []);
 
-  if (approvalMatch) {
-    return <EstimateApproval token={decodeURIComponent(approvalMatch[1])} />;
-  }
-  if (changeOrderMatch) {
-    return <ChangeOrderApproval token={decodeURIComponent(changeOrderMatch[1])} />;
-  }
 
   if (authState === "checking") {
     return <main className="grid min-h-screen place-items-center bg-[#f3f1eb] text-stone-600">Checking private session…</main>;

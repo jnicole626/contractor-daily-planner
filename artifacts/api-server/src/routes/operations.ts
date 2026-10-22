@@ -64,10 +64,6 @@ function makeNumber(prefix: string) {
   return `${prefix}-${new Date().getUTCFullYear()}-${randomBytes(4).toString("hex").toUpperCase()}`;
 }
 
-function newPublicToken() {
-  return randomBytes(32).toString("base64url");
-}
-
 function publicChangeOrderPath(token: string) {
   return `/change-order/${encodeURIComponent(token)}`;
 }
@@ -965,110 +961,6 @@ router.put("/change-orders/:changeOrderId", requirePrivateAuth, async (req, res)
     return res.json({ changeOrder });
   } catch (error) {
     return handleError(req, res, error, "Could not update change order.");
-  }
-});
-
-router.post("/change-orders/:changeOrderId/send", requirePrivateAuth, async (req, res) => {
-  const changeOrderId = param(req, res, "changeOrderId");
-  if (!changeOrderId) return;
-  try {
-    const result = await db.transaction(async (tx) => {
-      const token = newPublicToken();
-      const [changeOrder] = await tx.update(changeOrders).set({ status: "sent", publicToken: token, sentAt: new Date() })
-        .where(and(eq(changeOrders.id, changeOrderId), eq(changeOrders.status, "draft"))).returning();
-      if (!changeOrder) throw new RouteError(409, "Only a draft change order can be sent.");
-      return { changeOrder, approvalPath: publicChangeOrderPath(token) };
-    });
-    return res.json(result);
-  } catch (error) {
-    return handleError(req, res, error, "Could not send change order for review.");
-  }
-});
-
-// These routes deliberately have no private-auth middleware. The 256-bit public
-// token is the sole access capability; no customer data is exposed beyond this order.
-router.get("/change-orders/public/:token", async (req, res) => {
-  const token = getToken(req);
-  if (!token) return fail(res, 400, "A change-order review token is required.");
-  try {
-    const row = await db.transaction(async (tx) => {
-      const [found] = await tx.select({
-        id: changeOrders.id, changeOrderNumber: changeOrders.changeOrderNumber, status: changeOrders.status,
-        title: changeOrders.title, description: changeOrders.description, fixedPriceCents: changeOrders.fixedPriceCents,
-        currency: changeOrders.currency, sentAt: changeOrders.sentAt, viewedAt: changeOrders.viewedAt,
-        acceptedAt: changeOrders.acceptedAt, acceptedByName: changeOrders.acceptedByName,
-        jobNumber: jobs.jobNumber, jobTitle: jobs.title, propertyAddress: properties.addressLine1,
-      }).from(changeOrders).innerJoin(jobs, eq(jobs.id, changeOrders.jobId)).innerJoin(properties, eq(properties.id, jobs.propertyId))
-        .where(eq(changeOrders.publicToken, token)).limit(1);
-      if (!found || found.status === "draft") throw new RouteError(404, "This change-order link is invalid or unavailable.");
-      if (found.status === "sent") {
-        const viewedAt = new Date();
-        const [viewed] = await tx.update(changeOrders).set({ status: "viewed", viewedAt })
-          .where(and(eq(changeOrders.id, found.id), eq(changeOrders.status, "sent"))).returning({ id: changeOrders.id });
-        if (viewed) {
-          found.status = "viewed";
-          found.viewedAt = viewedAt;
-        }
-      }
-      return found;
-    });
-    return res.json(row);
-  } catch (error) {
-    return handleError(req, res, error, "Could not load this change order.");
-  }
-});
-
-function getToken(req: Request) {
-  const raw = req.params.token;
-  const token = Array.isArray(raw) ? raw[0] : raw;
-  return token && token.length >= 32 && token.length <= 200 ? token : null;
-}
-
-router.post("/change-orders/public/:token/accept", async (req, res) => {
-  const token = getToken(req);
-  if (!token) return fail(res, 400, "A change-order review token is required.");
-  const parsed = approvalSchema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: "Enter your name and confirm acceptance." });
-  try {
-    const result = await db.transaction(async (tx) => {
-      const [order] = await tx.select().from(changeOrders).where(eq(changeOrders.publicToken, token)).limit(1);
-      if (!order) throw new RouteError(404, "Change order not found.");
-      if (!["sent", "viewed"].includes(order.status)) throw new RouteError(409, "This change order is not open for approval.");
-      const acceptedAt = new Date();
-      const snapshot = JSON.stringify({ changeOrderNumber: order.changeOrderNumber, title: order.title, description: order.description, fixedPriceCents: order.fixedPriceCents, currency: order.currency, acceptedAt: acceptedAt.toISOString() });
-      const [updated] = await tx.update(changeOrders).set({
-        status: "accepted", acceptedAt, acceptedByName: parsed.data.signatureName,
-        acceptanceMethod: "typed_signature", acceptanceTermsSnapshot: snapshot,
-      }).where(and(eq(changeOrders.id, order.id), inArray(changeOrders.status, ["sent", "viewed"]))).returning();
-      if (!updated) throw new RouteError(409, "This change order was already processed.");
-      return { accepted: true, acceptedAt: acceptedAt.toISOString(), signatureName: parsed.data.signatureName };
-    });
-    return res.json(result);
-  } catch (error) {
-    return handleError(req, res, error, "Could not record change-order approval.");
-  }
-});
-
-router.post("/change-orders/public/:token/decline", async (req, res) => {
-  const token = getToken(req);
-  if (!token) return fail(res, 400, "A change-order review token is required.");
-  const parsed = declineSchema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: "Invalid decline response.", details: parsed.error.flatten() });
-  try {
-    const result = await db.transaction(async (tx) => {
-      const [order] = await tx.select().from(changeOrders).where(eq(changeOrders.publicToken, token)).limit(1);
-      if (!order) throw new RouteError(404, "Change order not found.");
-      if (!["sent", "viewed"].includes(order.status)) throw new RouteError(409, "This change order is not open for a response.");
-      const declinedAt = new Date();
-      const [updated] = await tx.update(changeOrders).set({
-        status: "declined", declinedAt, declinedByName: parsed.data.name || null, declineReason: parsed.data.reason || null,
-      }).where(and(eq(changeOrders.id, order.id), inArray(changeOrders.status, ["sent", "viewed"]))).returning();
-      if (!updated) throw new RouteError(409, "This change order was already processed.");
-      return { declined: true, declinedAt: declinedAt.toISOString() };
-    });
-    return res.json(result);
-  } catch (error) {
-    return handleError(req, res, error, "Could not record change-order decline.");
   }
 });
 

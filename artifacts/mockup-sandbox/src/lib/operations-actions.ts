@@ -232,6 +232,8 @@ export interface PublicChangeOrder {
 
 interface ApiErrorPayload { error?: unknown; }
 
+const encode = (value: string) => encodeURIComponent(value);
+
 async function readResponse<T>(response: Response): Promise<T> {
   const payload: unknown = response.status === 204 ? null : await response.json().catch(() => null);
   if (!response.ok) {
@@ -250,14 +252,6 @@ async function internalRequest<T>(path: string, init: RequestInit = {}): Promise
   return readResponse<T>(response);
 }
 
-async function publicRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers);
-  if (init.body !== undefined && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
-  const response = await fetch(path, { ...init, headers, credentials: "omit" });
-  return readResponse<T>(response);
-}
-
-const encode = (value: string) => encodeURIComponent(value);
 
 export async function getCustomers(): Promise<CustomerLookup[]> {
   return (await internalRequest<{ customers: CustomerLookup[] }>("/api/customers")).customers;
@@ -387,20 +381,4 @@ export function createChangeOrder(jobId: string, input: ChangeOrderInput): Promi
 
 export function updateChangeOrder(changeOrderId: string, input: ChangeOrderInput): Promise<{ changeOrder: ChangeOrder }> {
   return internalRequest(`/api/change-orders/${encode(changeOrderId)}`, { method: "PUT", body: JSON.stringify(input) });
-}
-
-export function sendChangeOrder(changeOrderId: string): Promise<{ changeOrder: ChangeOrder; approvalPath: string }> {
-  return internalRequest(`/api/change-orders/${encode(changeOrderId)}/send`, { method: "POST", body: JSON.stringify({}) });
-}
-
-export function getPublicChangeOrder(token: string): Promise<PublicChangeOrder> {
-  return publicRequest(`/api/change-orders/public/${encode(token)}`);
-}
-
-export function acceptPublicChangeOrder(token: string, input: { signatureName: string; agreed: true }): Promise<{ accepted: true; acceptedAt: string; signatureName: string }> {
-  return publicRequest(`/api/change-orders/public/${encode(token)}/accept`, { method: "POST", body: JSON.stringify(input) });
-}
-
-export function declinePublicChangeOrder(token: string, input: { name?: string; reason?: string }): Promise<{ declined: true; declinedAt: string }> {
-  return publicRequest(`/api/change-orders/public/${encode(token)}/decline`, { method: "POST", body: JSON.stringify(input) });
 }
