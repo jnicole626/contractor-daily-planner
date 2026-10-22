@@ -239,7 +239,7 @@ export function createEstimateEmail(
   <body style="margin:0;padding:0;background:#e6e2db;color:#29231f;font-family:Arial,sans-serif;line-height:1.6;">
     <main style="max-width:640px;margin:0 auto;padding:28px 16px;">
       <section style="overflow:hidden;background:#ffffff;border:1px solid #d3cbc0;border-radius:4px;">
-        <header style="display:flex;align-items:center;gap:16px;padding:20px 24px;background:#29231f;border-bottom:4px solid #c2410c;">
+        <header style="display:flex;align-items:center;gap:16px;padding:20px 24px;background:#29231f;border-bottom:4px solid #64743b;">
           <div><div style="color:#f4eee5;font-size:18px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;">Solo Stone Services</div><div style="margin-top:4px;color:#b9afa2;font-size:12px;letter-spacing:.12em;text-transform:uppercase;">Estimate and service agreement</div></div>
         </header>
         <div style="padding:28px 24px;">
