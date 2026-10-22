@@ -196,6 +196,22 @@ const jobSchema = z.object({
   if (value.scheduledStart && value.scheduledEnd && new Date(value.scheduledEnd) < new Date(value.scheduledStart)) ctx.addIssue({ code: "custom", path: ["scheduledEnd"], message: "The end must not precede the start." });
 });
 
+const customerSchema = z.object({
+  name: z.string().trim().min(1).max(180),
+  email: z.union([z.string().trim().email().max(254), z.literal("")]).optional().default(""),
+  phone: z.string().trim().max(80).optional().default(""),
+  notes: z.string().trim().max(10_000).optional().default(""),
+  property: z.object({
+    label: z.string().trim().max(120).optional().default("Primary property"),
+    addressLine1: z.string().trim().min(1).max(240),
+    addressLine2: z.string().trim().max(240).optional().default(""),
+    city: z.string().trim().max(120).optional().default(""),
+    region: z.string().trim().max(80).optional().default("TX"),
+    postalCode: z.string().trim().max(20).optional().default(""),
+    accessNotes: z.string().trim().max(2_000).optional().default(""),
+  }),
+});
+
 const weatherRescheduleSchema = z.object({
   scheduledStart: z.string().datetime({ offset: true }),
   scheduledEnd: z.string().datetime({ offset: true }),
@@ -224,6 +240,28 @@ router.get("/customers", requirePrivateAuth, async (req, res) => {
     return res.json({ customers: [...byId.values()] });
   } catch (error) {
     return handleError(req, res, error, "Could not load customers and properties.");
+  }
+});
+
+router.post("/customers", requirePrivateAuth, async (req, res) => {
+  const parsed = customerSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid customer.", details: parsed.error.flatten() });
+  try {
+    const result = await db.transaction(async (tx) => {
+      const [customer] = await tx.insert(customers).values({
+        name: parsed.data.name, email: parsed.data.email || null, phone: parsed.data.phone || null, notes: parsed.data.notes || null,
+      }).returning();
+      const [property] = await tx.insert(properties).values({
+        customerId: customer.id, label: parsed.data.property.label || "Primary property",
+        addressLine1: parsed.data.property.addressLine1, addressLine2: parsed.data.property.addressLine2 || null,
+        city: parsed.data.property.city || null, region: parsed.data.property.region || null,
+        postalCode: parsed.data.property.postalCode || null, accessNotes: parsed.data.property.accessNotes || null, countryCode: "US",
+      }).returning();
+      return { customer, property };
+    });
+    return res.status(201).json(result);
+  } catch (error) {
+    return handleError(req, res, error, "Could not create customer.");
   }
 });
 

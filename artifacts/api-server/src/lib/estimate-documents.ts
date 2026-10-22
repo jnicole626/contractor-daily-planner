@@ -31,10 +31,19 @@ function money(cents: number): string {
 }
 
 function addHeader(doc: PDFKit.PDFDocument, data: EstimateDocumentData, title: string): void {
-  doc.fontSize(18).fillColor("#29231f").font("Helvetica-Bold").text(data.companyName.toUpperCase());
-  doc.fontSize(10).fillColor("#64743b").font("Helvetica").text(title.toUpperCase());
-  doc.moveDown(0.8).strokeColor("#c2410c").lineWidth(2).moveTo(54, doc.y).lineTo(558, doc.y).stroke();
-  doc.moveDown(1);
+  const brandName = data.companyName || "Solo Stone Services";
+  doc.save();
+  doc.roundedRect(54, 42, 504, 88, 6).fill("#29231f");
+  doc.fillColor("#c2410c").roundedRect(70, 58, 48, 48, 6).fill();
+  doc.fillColor("#f4eee5").font("Helvetica-Bold").fontSize(18).text("SS", 78, 71, { width: 32, align: "center" });
+  doc.fillColor("#f4eee5").font("Helvetica-Bold").fontSize(17).text(brandName.toUpperCase(), 132, 58, { width: 292 });
+  doc.fillColor("#b9afa2").font("Helvetica").fontSize(8).text("LANDSCAPING  ·  STONEWORK  ·  PROPERTY MAINTENANCE", 132, 82, { width: 300 });
+  doc.fillColor("#f4eee5").fontSize(8).text("(512) 829-1859  ·  solostoneservices@gmail.com", 132, 101, { width: 300 });
+  doc.fillColor("#f4eee5").font("Helvetica-Bold").fontSize(9).text(title.toUpperCase(), 408, 72, { width: 132, align: "right" });
+  doc.restore();
+  doc.y = 150;
+  doc.strokeColor("#64743b").lineWidth(3).moveTo(54, doc.y).lineTo(558, doc.y).stroke();
+  doc.moveDown(1.1);
   doc.fillColor("#29231f").font("Helvetica").fontSize(10);
 }
 
