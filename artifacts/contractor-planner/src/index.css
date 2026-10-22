@@ -354,7 +354,7 @@
 }
 
 .planner-input:focus {
-  border-color: #c2410c;
+  border-color: #64743b;
   box-shadow: 0 0 0 2px rgba(194,65,12,.14);
   outline: none;
 }
@@ -402,7 +402,7 @@
   text-transform: uppercase;
 }
 .status-green { color: #236b4a; background: #dfefe6; }
-.status-orange { color: #9d3d11; background: #fbe3d2; }
+.status-olive { color: #48552d; background: #e4ead4; }
 .status-yellow { color: #94640d; background: #f8edc9; }
 .status-red { color: #a32e29; background: #f7dcd8; }
 .status-stone { color: #6f665e; background: #e6e1d9; }
@@ -421,7 +421,7 @@
   text-transform: uppercase;
   transition: background-color .18s ease, border-color .18s ease, color .18s ease, transform .18s ease;
 }
-.action-primary { color: #fffaf5; background: #c2410c; border: 1px solid #c2410c; }
+.action-primary { color: #fffaf5; background: #64743b; border: 1px solid #64743b; }
 .action-primary:hover { background: #a6370b; border-color: #a6370b; }
 .action-primary:active, .action-secondary:active { transform: translateY(1px); }
 .action-secondary { color: #51463e; background: rgba(255,255,255,.75); border: 1px solid #b9afa2; }
@@ -436,7 +436,7 @@
   transition: background-color .18s ease, color .18s ease;
 }
 .icon-button { color: #5d5148; background: rgba(255,255,255,.55); }
-.icon-button:hover { color: #c2410c; background: #fffaf5; }
+.icon-button:hover { color: #64743b; background: #fffaf5; }
 .icon-button-dark { color: #d9d0c6; background: #39322c; }
 .icon-button-dark:hover { color: #fffaf5; background: #4b4138; }
 
@@ -446,12 +446,12 @@
     radial-gradient(circle at 75% 10%, rgba(101, 117, 58, 0.09), transparent 28rem),
     #e6e2db;
 }
-.planner-app .text-\[\#c2410c\] { color: #64743b !important; }
-.planner-app .bg-\[\#c2410c\] { background-color: #64743b !important; }
-.planner-app .border-\[\#c2410c\] { border-color: #64743b !important; }
-.planner-app .group:hover .group-hover\:text-\[\#c2410c\] { color: #64743b !important; }
-.planner-app .group:hover .group-hover\:border-\[\#c2410c\] { border-color: #64743b !important; }
-.planner-app .status-orange { color: #48552d; background: #e4ead4; }
+.planner-app .text-\[\#64743b\] { color: #64743b !important; }
+.planner-app .bg-\[\#64743b\] { background-color: #64743b !important; }
+.planner-app .border-\[\#64743b\] { border-color: #64743b !important; }
+.planner-app .group:hover .group-hover\:text-\[\#64743b\] { color: #64743b !important; }
+.planner-app .group:hover .group-hover\:border-\[\#64743b\] { border-color: #64743b !important; }
+.planner-app .status-olive { color: #48552d; background: #e4ead4; }
 .planner-app .action-primary { color: #fff; background: #64743b; border-color: #64743b; }
 .planner-app .action-primary:hover { background: #4d5b2d; border-color: #4d5b2d; }
 .planner-app .planner-input:focus { border-color: #64743b; box-shadow: 0 0 0 2px rgba(100, 116, 59, .16); }
@@ -494,7 +494,7 @@
   body[data-print-target="estimate"] .customer-estimate-only { display: block !important; width: 100% !important; max-width: none !important; padding: 0 !important; margin: 0 !important; }
   body[data-print-target="estimate"] [data-testid="status-estimate-server-error"] { display: none !important; }
   .solo-doc { max-width: none !important; color: #29231f !important; font-family: Arial, sans-serif !important; }
-  .solo-doc-header { display: flex !important; justify-content: space-between !important; align-items: center !important; gap: 24px !important; border-bottom: 4px solid #c2410c !important; padding: 0 0 18px !important; }
+  .solo-doc-header { display: flex !important; justify-content: space-between !important; align-items: center !important; gap: 24px !important; border-bottom: 4px solid #64743b !important; padding: 0 0 18px !important; }
   .solo-doc-brand { display: flex !important; align-items: center !important; gap: 14px !important; }
   .solo-doc-logo { display: block !important; max-width: 100px !important; max-height: 94px !important; object-fit: contain !important; }
   .solo-doc-company { font-size: 17px !important; font-weight: 700 !important; letter-spacing: .08em !important; text-transform: uppercase !important; }

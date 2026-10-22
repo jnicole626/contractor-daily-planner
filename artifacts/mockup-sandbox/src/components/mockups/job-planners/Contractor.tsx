@@ -62,7 +62,7 @@ const CheckboxItem = ({
       className={`flex items-start gap-3 p-2 hover:bg-stone-200/50 rounded cursor-pointer transition-colors ${checked ? 'opacity-60' : ''}`}
       onClick={() => setChecked(!checked)}
     >
-      <div className="mt-0.5 shrink-0 text-[#c2410c]">
+      <div className="mt-0.5 shrink-0 text-[#64743b]">
         {checked ? <CheckSquare size={20} /> : <Square size={20} />}
       </div>
       <div>
@@ -95,7 +95,7 @@ const PaperBlock = ({ children, className = "" }: { children: React.ReactNode, c
 const MorningSpreadLeft = () => (
   <div className="flex flex-col gap-6 h-full">
     <div>
-      <SectionHeader title="Daily Site Schedule" icon={Clock} color="text-[#c2410c]" />
+      <SectionHeader title="Daily Site Schedule" icon={Clock} color="text-[#64743b]" />
       <div className="space-y-3 font-mono text-sm">
         {[
           { time: "06:30 AM", event: "Yard Open / Loading", site: "Main HQ", crew: "Ops Team" },
@@ -105,7 +105,7 @@ const MorningSpreadLeft = () => (
           { time: "12:00 PM", event: "Concrete Pour", site: "1024 Riverside (Phase 2)", crew: "Apex Sub" },
         ].map((item, i) => (
           <div key={i} className="flex gap-4 items-start border-b border-stone-200 pb-2">
-            <div className="font-bold text-[#c2410c] w-20 shrink-0">{item.time}</div>
+            <div className="font-bold text-[#64743b] w-20 shrink-0">{item.time}</div>
             <div>
               <div className="font-sans font-bold text-stone-900">{item.event}</div>
               <div className="text-stone-500 flex items-center gap-1 text-xs mt-1">
@@ -161,7 +161,7 @@ const MorningSpreadLeft = () => (
 const MorningSpreadRight = () => (
   <div className="flex flex-col gap-6 h-full">
     <div>
-      <SectionHeader title="Material Delivery Schedule" icon={Truck} color="text-[#c2410c]" />
+      <SectionHeader title="Material Delivery Schedule" icon={Truck} color="text-[#64743b]" />
       <div className="space-y-3 font-mono text-sm">
         {[
           { window: "07:00 - 09:00", supplier: "ProBuild Supply", items: "Lumber pkg, Tyvek", site: "Riverside", status: "Arrived" },
@@ -229,7 +229,7 @@ const MorningSpreadRight = () => (
 const SiteSpreadLeft = () => (
   <div className="flex flex-col gap-6 h-full">
     <div>
-      <SectionHeader title="Active Projects" icon={Briefcase} color="text-[#c2410c]" />
+      <SectionHeader title="Active Projects" icon={Briefcase} color="text-[#64743b]" />
       <div className="space-y-3">
         {[
           { id: "P-102", name: "1024 Riverside (Phase 2)", phase: "Framing & Rough-in", status: "On Track", color: "bg-emerald-500" },
@@ -244,7 +244,7 @@ const SiteSpreadLeft = () => (
                 {p.status}
               </div>
             </div>
-            <div className="font-black text-lg text-stone-900 group-hover:text-[#c2410c] transition-colors">{p.name}</div>
+            <div className="font-black text-lg text-stone-900 group-hover:text-[#64743b] transition-colors">{p.name}</div>
             <div className="text-sm text-stone-600 mt-0.5">Current Phase: {p.phase}</div>
           </PaperBlock>
         ))}
@@ -269,7 +269,7 @@ const SiteSpreadLeft = () => (
           }
         ].map((log, i) => (
           <div key={i} className="border border-stone-300 rounded p-3 bg-white/40">
-            <h3 className="font-bold text-[#c2410c] mb-2">{log.site}</h3>
+            <h3 className="font-bold text-[#64743b] mb-2">{log.site}</h3>
             <div className="grid grid-cols-3 gap-2 text-xs font-mono">
               <div>
                 <div className="font-bold text-emerald-700 border-b border-stone-200 pb-1 mb-1">COMPLETED</div>
@@ -300,7 +300,7 @@ const SiteSpreadLeft = () => (
 const SiteSpreadRight = () => (
   <div className="flex flex-col gap-6 h-full">
     <div>
-      <SectionHeader title="Crew Attendance & Hours" icon={UserCheck} color="text-[#c2410c]" />
+      <SectionHeader title="Crew Attendance & Hours" icon={UserCheck} color="text-[#64743b]" />
       <table className="w-full text-sm font-mono text-left whitespace-nowrap">
         <thead>
           <tr className="text-stone-500 border-b border-stone-300">
@@ -371,7 +371,7 @@ const SiteSpreadRight = () => (
 const MaterialsSpreadLeft = () => (
   <div className="flex flex-col gap-6 h-full">
     <div>
-      <SectionHeader title="Inventory Tracker (Critical Items)" icon={Package} color="text-[#c2410c]" />
+      <SectionHeader title="Inventory Tracker (Critical Items)" icon={Package} color="text-[#64743b]" />
       <table className="w-full text-sm font-mono text-left whitespace-nowrap">
         <thead>
           <tr className="text-stone-500 border-b border-stone-300">
@@ -414,7 +414,7 @@ const MaterialsSpreadLeft = () => (
             <div className="flex-1">
               <div className="flex justify-between items-start">
                 <div className="font-bold text-stone-900">{d.supplier}</div>
-                <div className="font-mono text-xs font-bold text-[#c2410c] bg-orange-50 px-2 py-1 rounded">{d.eta}</div>
+                <div className="font-mono text-xs font-bold text-[#64743b] bg-[#e4ead4] px-2 py-1 rounded">{d.eta}</div>
               </div>
               <div className="text-sm text-stone-600 mt-1">{d.items}</div>
               <div className="text-xs text-stone-400 font-mono mt-2 flex items-center gap-1"><Phone size={10} /> {d.contact}</div>
@@ -445,7 +445,7 @@ const MaterialsSpreadLeft = () => (
 const MaterialsSpreadRight = () => (
   <div className="flex flex-col gap-6 h-full">
     <div>
-      <SectionHeader title="Purchase Order Log" icon={FileText} color="text-[#c2410c]" />
+      <SectionHeader title="Purchase Order Log" icon={FileText} color="text-[#64743b]" />
       <table className="w-full text-xs font-mono text-left whitespace-nowrap">
         <thead>
           <tr className="text-stone-500 border-b border-stone-300 uppercase">
@@ -503,7 +503,7 @@ const MaterialsSpreadRight = () => (
           { name: "City Stone", rep: "Dispatch", phone: "(555) 773-8832", spec: "Aggregates/Concrete" },
         ].map((c, i) => (
           <div key={i} className="border border-stone-200 rounded p-3 bg-white/50">
-            <div className="font-bold text-[#c2410c] text-sm">{c.name}</div>
+            <div className="font-bold text-[#64743b] text-sm">{c.name}</div>
             <div className="text-[10px] uppercase font-bold text-stone-400 tracking-wider mb-2">{c.spec}</div>
             <div className="flex items-center justify-between text-xs font-mono">
               <span className="text-stone-900">{c.rep}</span>
@@ -520,7 +520,7 @@ const MaterialsSpreadRight = () => (
 const BudgetSpreadLeft = () => (
   <div className="flex flex-col gap-6 h-full">
     <div>
-      <SectionHeader title="Job Cost Tracker" icon={TrendingUp} color="text-[#c2410c]" />
+      <SectionHeader title="Job Cost Tracker" icon={TrendingUp} color="text-[#64743b]" />
       <div className="bg-white/80 border border-stone-300 rounded-md overflow-hidden">
         <table className="w-full text-xs font-mono text-left whitespace-nowrap">
           <thead className="bg-stone-100">
@@ -580,7 +580,7 @@ const BudgetSpreadLeft = () => (
           <PaperBlock key={i} className="flex justify-between items-center">
             <div>
               <div className="flex items-center gap-2">
-                <span className="font-mono text-xs font-bold text-[#c2410c]">{c.co}</span>
+                <span className="font-mono text-xs font-bold text-[#64743b]">{c.co}</span>
                 <span className="font-bold text-stone-900">{c.job}</span>
               </div>
               <div className="text-sm text-stone-600 mt-0.5">{c.desc}</div>
@@ -599,7 +599,7 @@ const BudgetSpreadLeft = () => (
 const BudgetSpreadRight = () => (
   <div className="flex flex-col gap-6 h-full">
     <div>
-      <SectionHeader title="Invoices & Receivables" icon={DollarSign} color="text-[#c2410c]" />
+      <SectionHeader title="Invoices & Receivables" icon={DollarSign} color="text-[#64743b]" />
       <table className="w-full text-sm font-mono text-left whitespace-nowrap mb-4">
         <thead>
           <tr className="text-stone-500 border-b border-stone-300">
@@ -656,7 +656,7 @@ const BudgetSpreadRight = () => (
             <div className="text-xs text-stone-500">Contract: $110,000</div>
           </div>
           <div className="text-right">
-            <div className="font-mono font-bold text-[#c2410c]">$11,000</div>
+            <div className="font-mono font-bold text-[#64743b]">$11,000</div>
             <div className="text-[10px] uppercase font-bold text-stone-500">Held to Substantial Comp.</div>
           </div>
         </div>
@@ -666,7 +666,7 @@ const BudgetSpreadRight = () => (
             <div className="text-xs text-stone-500">Contract: $240,000</div>
           </div>
           <div className="text-right">
-            <div className="font-mono font-bold text-[#c2410c]">$12,000</div>
+            <div className="font-mono font-bold text-[#64743b]">$12,000</div>
             <div className="text-[10px] uppercase font-bold text-emerald-600">Release Req. Sent</div>
           </div>
         </div>
@@ -679,7 +679,7 @@ const BudgetSpreadRight = () => (
 const ComplianceSpreadLeft = () => (
   <div className="flex flex-col gap-6 h-full">
     <div>
-      <SectionHeader title="Active Permits" icon={FileText} color="text-[#c2410c]" />
+      <SectionHeader title="Active Permits" icon={FileText} color="text-[#64743b]" />
       <div className="space-y-3">
         {[
           { permit: "BLD-23-4019", job: "Riverside (Phase 2)", type: "Commercial Build", exp: "12/31/2023", status: "Active" },
@@ -688,7 +688,7 @@ const ComplianceSpreadLeft = () => (
         ].map((p, i) => (
           <PaperBlock key={i}>
             <div className="flex justify-between items-start mb-1">
-              <div className="font-mono text-sm font-bold text-[#c2410c]">{p.permit}</div>
+              <div className="font-mono text-sm font-bold text-[#64743b]">{p.permit}</div>
               <div className={`text-xs font-bold uppercase tracking-wider ${p.color || 'text-emerald-600'}`}>{p.status}</div>
             </div>
             <div className="font-bold text-stone-900">{p.job}</div>
@@ -760,7 +760,7 @@ const ComplianceSpreadLeft = () => (
 const ComplianceSpreadRight = () => (
   <div className="flex flex-col gap-6 h-full">
     <div>
-      <SectionHeader title="Subcontractor Schedule" icon={Calendar} color="text-[#c2410c]" />
+      <SectionHeader title="Subcontractor Schedule" icon={Calendar} color="text-[#64743b]" />
       <div className="space-y-1">
         {[
           { sub: "Apex Concrete", trade: "Foundation", site: "Riverside", dates: "Oct 12-14", status: "On Site" },
@@ -772,7 +772,7 @@ const ComplianceSpreadRight = () => (
             <div className="flex-1">
               <div className="font-bold text-stone-900 flex justify-between">
                 {s.sub}
-                <span className="font-mono text-xs text-[#c2410c]">{s.dates}</span>
+                <span className="font-mono text-xs text-[#64743b]">{s.dates}</span>
               </div>
               <div className="text-sm text-stone-600 flex justify-between mt-0.5">
                 {s.trade} @ {s.site}
@@ -833,7 +833,7 @@ const ComplianceSpreadRight = () => (
 const ClientsSpreadLeft = () => (
   <div className="flex flex-col gap-6 h-full">
     <div>
-      <SectionHeader title="Client Communications" icon={Phone} color="text-[#c2410c]" />
+      <SectionHeader title="Client Communications" icon={Phone} color="text-[#64743b]" />
       <div className="space-y-3">
         <PaperBlock>
           <div className="flex justify-between items-start">
@@ -888,7 +888,7 @@ const ClientsSpreadLeft = () => (
 
 const ClientsSpreadRight = () => (
   <div className="flex flex-col h-full">
-    <SectionHeader title="End of Day Closeout" icon={CheckCircle2} color="text-[#c2410c]" />
+    <SectionHeader title="End of Day Closeout" icon={CheckCircle2} color="text-[#64743b]" />
     
     <div className="flex-1 space-y-6">
       <div className="bg-stone-200/50 p-4 rounded-md border border-stone-300">
@@ -914,14 +914,14 @@ const ClientsSpreadRight = () => (
       <div className="space-y-2">
         <h3 className="font-bold uppercase tracking-wider text-sm text-stone-800">Incidents / Delays / Notes</h3>
         <textarea 
-          className="w-full h-24 p-3 bg-white/80 border border-stone-300 rounded shadow-inner resize-none font-medium text-stone-800 focus:outline-none focus:border-[#c2410c] focus:ring-1 focus:ring-[#c2410c]"
+          className="w-full h-24 p-3 bg-white/80 border border-stone-300 rounded shadow-inner resize-none font-medium text-stone-800 focus:outline-none focus:border-[#64743b] focus:ring-1 focus:ring-[#64743b]"
           placeholder="Log any issues that occurred today..."
         ></textarea>
       </div>
     </div>
 
     <div className="pt-6 mt-auto">
-      <button className="w-full py-4 bg-[#c2410c] hover:bg-[#a0350a] text-white font-black uppercase tracking-[0.2em] text-lg rounded shadow-lg transition-all active:scale-[0.99] flex items-center justify-center gap-2">
+      <button className="w-full py-4 bg-[#64743b] hover:bg-[#48552d] text-white font-black uppercase tracking-[0.2em] text-lg rounded shadow-lg transition-all active:scale-[0.99] flex items-center justify-center gap-2">
         <CheckCircle2 size={24} /> Day Complete
       </button>
     </div>
@@ -964,14 +964,14 @@ export function Contractor() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#e6e2db] font-sans text-stone-900 selection:bg-[#c2410c] selection:text-white">
+    <div className="min-h-screen flex flex-col bg-[#e6e2db] font-sans text-stone-900 selection:bg-[#64743b] selection:text-white">
       
       {/* Top Header & Tab Bar */}
-      <header className="bg-[#1c1917] text-[#f5f5f4] sticky top-0 z-20 border-b-4 border-[#c2410c] shadow-xl flex-none">
+      <header className="bg-[#1c1917] text-[#f5f5f4] sticky top-0 z-20 border-b-4 border-[#64743b] shadow-xl flex-none">
         <div className="max-w-[1600px] mx-auto px-4 md:px-8">
           <div className="py-4 flex justify-between items-center">
             <div className="flex items-center gap-3">
-              <div className="bg-[#c2410c] p-2 rounded-sm">
+              <div className="bg-[#64743b] p-2 rounded-sm">
                 <HardHat size={24} className="text-white" />
               </div>
               <div>
@@ -1002,7 +1002,7 @@ export function Contractor() {
                     }
                   `}
                 >
-                  <Icon size={18} className={isActive ? 'text-[#c2410c]' : ''} />
+                  <Icon size={18} className={isActive ? 'text-[#64743b]' : ''} />
                   {tab.label}
                 </button>
               );
