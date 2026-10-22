@@ -34,7 +34,7 @@ function addHeader(doc: PDFKit.PDFDocument, data: EstimateDocumentData, title: s
   const brandName = data.companyName || "Solo Stone Services";
   doc.save();
   doc.roundedRect(54, 42, 504, 88, 6).fill("#29231f");
-  doc.fillColor("#c2410c").roundedRect(70, 58, 48, 48, 6).fill();
+  doc.fillColor("#64743b").roundedRect(70, 58, 48, 48, 6).fill();
   doc.fillColor("#f4eee5").font("Helvetica-Bold").fontSize(18).text("SS", 78, 71, { width: 32, align: "center" });
   doc.fillColor("#f4eee5").font("Helvetica-Bold").fontSize(17).text(brandName.toUpperCase(), 132, 58, { width: 292 });
   doc.fillColor("#b9afa2").font("Helvetica").fontSize(8).text("LANDSCAPING  ·  STONEWORK  ·  PROPERTY MAINTENANCE", 132, 82, { width: 300 });
@@ -42,7 +42,7 @@ function addHeader(doc: PDFKit.PDFDocument, data: EstimateDocumentData, title: s
   doc.fillColor("#f4eee5").font("Helvetica-Bold").fontSize(9).text(title.toUpperCase(), 408, 72, { width: 132, align: "right" });
   doc.restore();
   doc.y = 150;
-  doc.strokeColor("#64743b").lineWidth(3).moveTo(54, doc.y).lineTo(558, doc.y).stroke();
+  doc.strokeColor("#c9c0b5").lineWidth(3).moveTo(54, doc.y).lineTo(558, doc.y).stroke();
   doc.moveDown(1.1);
   doc.fillColor("#29231f").font("Helvetica").fontSize(10);
 }
