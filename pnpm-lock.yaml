@@ -173,6 +173,9 @@ importers:
       '@supabase/supabase-js':
         specifier: ^2.118.0
         version: 2.118.0
+      '@swc/helpers':
+        specifier: 0.5.23
+        version: 0.5.23
       '@types/nodemailer':
         specifier: ^8.0.2
         version: 8.0.2
