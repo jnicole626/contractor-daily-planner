@@ -476,6 +476,41 @@ router.get("/estimates/:estimateId/versions", requirePrivateAuth, async (req: Re
   }
 });
 
+router.post("/estimates/:estimateId/approve", requirePrivateAuth, async (req: Request, res: Response) => {
+  const estimateId = Array.isArray(req.params.estimateId) ? req.params.estimateId[0] : req.params.estimateId;
+  if (!estimateId) return sendError(res, 400, "An estimate ID is required.");
+  const approverName = typeof req.body?.approverName === "string" && req.body.approverName.trim()
+    ? req.body.approverName.trim().slice(0, 180)
+    : "Office approval";
+  try {
+    const result = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT ${estimates.id} FROM ${estimates} WHERE ${estimates.id} = ${estimateId} FOR UPDATE`);
+      const [current] = await tx.select({
+        estimateId: estimates.id, jobId: estimates.jobId, estimateNumber: estimates.estimateNumber,
+        versionId: estimateVersions.id, versionStatus: estimateVersions.status, totalCents: estimateVersions.totalCents,
+      }).from(estimates).innerJoin(estimateVersions, eq(estimateVersions.id, estimates.currentVersionId))
+        .where(eq(estimates.id, estimateId)).limit(1);
+      if (!current) throw new Error("ESTIMATE_NOT_FOUND");
+      if (current.versionStatus === "accepted") return { alreadyApproved: true, ...current };
+      if (!["draft", "sent", "viewed"].includes(current.versionStatus)) throw new Error("ESTIMATE_NOT_APPROVABLE");
+      const acceptedAt = new Date();
+      const acceptanceTermsSnapshot = JSON.stringify({ source: "internal_office_approval", approvedBy: approverName, approvedAt: acceptedAt.toISOString(), estimateNumber: current.estimateNumber, totalCents: current.totalCents });
+      await tx.update(estimateVersions).set({ status: "accepted", acceptedAt, acceptedByName: approverName, acceptedByEmail: null, acceptanceTermsSnapshot })
+        .where(and(eq(estimateVersions.id, current.versionId), inArray(estimateVersions.status, ["draft", "sent", "viewed"])))
+        .returning({ id: estimateVersions.id });
+      await tx.update(estimates).set({ status: "accepted" }).where(eq(estimates.id, estimateId));
+      await tx.update(jobs).set({ status: "approved" }).where(eq(jobs.id, current.jobId));
+      return { alreadyApproved: false, ...current, approvedAt: acceptedAt.toISOString(), approverName };
+    });
+    return res.json(result);
+  } catch (error) {
+    if (error instanceof Error && error.message === "ESTIMATE_NOT_FOUND") return sendError(res, 404, "Estimate not found.");
+    if (error instanceof Error && error.message === "ESTIMATE_NOT_APPROVABLE") return sendError(res, 409, "Only a draft or emailed estimate can be marked approved.");
+    req.log?.error({ error }, "Failed to approve estimate internally");
+    return sendError(res, 500, "Could not mark this estimate approved.");
+  }
+});
+
 router.post("/estimates", requirePrivateAuth, async (req: Request, res: Response) => {
   const parsed = estimateInputSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid estimate data.", details: parsed.error.flatten() });

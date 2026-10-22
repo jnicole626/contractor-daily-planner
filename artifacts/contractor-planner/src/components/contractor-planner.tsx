@@ -47,6 +47,7 @@ import {
 import { useEffect, useMemo, useState, type ChangeEvent, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import {
   createEstimateRevision,
+  approveEstimateInternally,
   getManagedEstimates,
   getSavedEstimate,
   saveEstimateDraft,
@@ -1093,6 +1094,7 @@ function DraftDrawer({
   onClose,
   onOpen,
   onNew,
+  onApprove,
 }: {
   estimates: ManagedEstimate[];
   currentId: string;
@@ -1101,15 +1103,17 @@ function DraftDrawer({
   onClose: () => void;
   onOpen: (estimateId: string) => void;
   onNew: () => void;
+  onApprove: (estimateId: string) => Promise<void>;
 }) {
+  const [approvingId, setApprovingId] = useState<string | null>(null);
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-[#29231f]/30" onClick={onClose}>
       <aside className="h-full w-full max-w-md overflow-y-auto bg-[#f4eee5] p-5 shadow-2xl" onClick={(event) => event.stopPropagation()}>
         <div className="flex items-center justify-between border-b border-[#d3cbc0] pb-4"><div><div className="label-caps text-[#c2410c]">Server-backed workspace</div><h2 className="mt-1 font-display text-2xl font-bold text-[#29231f]">Estimate inbox</h2></div><button data-testid="button-close-drafts" type="button" onClick={onClose} className="icon-button"><X size={18} /></button></div>
-        <p className="mt-3 text-sm text-[#786e66]">Saved drafts and customer responses are loaded from the estimate API.</p>
+        <p className="mt-3 text-sm text-[#786e66]">Saved estimates are loaded from the estimate API. Mark an estimate approved after the signed paperwork is returned by email.</p>
         <button data-testid="button-new-estimate" type="button" onClick={onNew} className="action-primary mt-5 w-full"><Plus size={16} /> New estimate</button>
         {error && <p role="alert" className="mt-4 rounded-sm border border-[#e6b9b4] bg-[#fdf0ee] p-3 text-sm text-[#a32e29]">{error} No estimate data is stored in this browser.</p>}
-        <div className="mt-5 space-y-2">{isLoading ? <div className="rounded-sm border border-dashed border-[#a99c90] p-6 text-center text-sm text-[#786e66]">Loading estimate inbox…</div> : estimates.length === 0 ? <div data-testid="empty-saved-drafts" className="rounded-sm border border-dashed border-[#a99c90] p-6 text-center text-sm text-[#786e66]">No server estimates yet. Start a new estimate and save it explicitly.</div> : estimates.map((item) => <div data-testid={`card-saved-draft-${item.estimateId}`} key={item.estimateId} className={`rounded-sm border bg-white/65 p-3 ${currentId === item.estimateId ? 'border-[#c2410c]' : 'border-[#d3cbc0]'}`}><button data-testid={`button-reopen-draft-${item.estimateId}`} type="button" onClick={() => onOpen(item.estimateId)} className="min-w-0 w-full text-left"><div className="flex items-start justify-between gap-3"><div className="min-w-0"><div className="truncate font-display text-base font-bold text-[#332b25]">{item.jobTitle || 'Untitled estimate'}</div><div className="mt-1 truncate text-sm text-[#786e66]">{item.customerName || 'Client not named'}</div></div><span className={`status-pill ${bidStatusTone(item.versionStatus)}`}>{bidStatusLabel(item.versionStatus)}</span></div><div className="mt-2 flex justify-between font-mono text-[10px] uppercase tracking-wide text-[#a39990]"><span>{item.estimateNumber} · V{item.versionNumber}</span><span>{money(item.totalCents / 100)}</span></div><div className="mt-1 font-mono text-[10px] uppercase tracking-wide text-[#a39990]">Updated {new Date(item.updatedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</div></button></div>)}</div>
+        <div className="mt-5 space-y-2">{isLoading ? <div className="rounded-sm border border-dashed border-[#a99c90] p-6 text-center text-sm text-[#786e66]">Loading estimate inbox…</div> : estimates.length === 0 ? <div data-testid="empty-saved-drafts" className="rounded-sm border border-dashed border-[#a99c90] p-6 text-center text-sm text-[#786e66]">No server estimates yet. Start a new estimate and save it explicitly.</div> : estimates.map((item) => <div data-testid={`card-saved-draft-${item.estimateId}`} key={item.estimateId} className={`rounded-sm border bg-white/65 p-3 ${currentId === item.estimateId ? 'border-[#c2410c]' : 'border-[#d3cbc0]'}`}><button data-testid={`button-reopen-draft-${item.estimateId}`} type="button" onClick={() => onOpen(item.estimateId)} className="min-w-0 w-full text-left"><div className="flex items-start justify-between gap-3"><div className="min-w-0"><div className="truncate font-display text-base font-bold text-[#332b25]">{item.jobTitle || 'Untitled estimate'}</div><div className="mt-1 truncate text-sm text-[#786e66]">{item.customerName || 'Client not named'}</div></div><span className={`status-pill ${bidStatusTone(item.versionStatus)}`}>{bidStatusLabel(item.versionStatus)}</span></div><div className="mt-2 flex justify-between font-mono text-[10px] uppercase tracking-wide text-[#a39990]"><span>{item.estimateNumber} · V{item.versionNumber}</span><span>{money(item.totalCents / 100)}</span></div><div className="mt-1 font-mono text-[10px] uppercase tracking-wide text-[#a39990]">Updated {new Date(item.updatedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</div></button>{item.versionStatus !== 'accepted' && <button data-testid={`button-approve-estimate-${item.estimateId}`} type="button" disabled={approvingId === item.estimateId} onClick={() => { setApprovingId(item.estimateId); void onApprove(item.estimateId).finally(() => setApprovingId(null)); }} className="action-primary mt-3 w-full justify-center disabled:cursor-not-allowed disabled:opacity-50"><CheckCircle2 size={15} />{approvingId === item.estimateId ? 'Marking approved…' : 'Mark approved · Start job'}</button>}</div>)}</div>
       </aside>
     </div>
   );
@@ -1225,6 +1229,20 @@ export function ContractorPlanner({ onSignOut }: { onSignOut?: () => void }) {
     }
   };
 
+  const approveEstimate = async (estimateId: string) => {
+    try {
+      const result = await approveEstimateInternally(estimateId, settings.estimatorName || 'Office approval');
+      await refreshEstimateInbox();
+      if (draft.estimateId === estimateId) setDraft((current) => ({ ...current, status: 'accepted', updatedAt: new Date().toISOString() }));
+      setToast(result.alreadyApproved ? `${result.estimateNumber} is already approved` : `${result.estimateNumber} approved — job ready to start`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not mark this estimate approved.';
+      setEstimateError(`Estimate was not approved: ${message}`);
+      setToast(`Estimate not approved: ${message}`);
+      throw error;
+    }
+  };
+
   const openEstimate = async (estimateId: string) => {
     setIsEstimateLoading(true);
     try {
@@ -1278,7 +1296,7 @@ export function ContractorPlanner({ onSignOut }: { onSignOut?: () => void }) {
       {currentInvoice && <div className="print-invoice-only" dangerouslySetInnerHTML={{ __html: invoiceDocumentMarkup(currentInvoice, draft, settings) }} />}
 
       {settingsOpen && <div className="fixed right-4 top-[74px] z-50 w-[min(340px,calc(100vw-2rem))] rounded-sm border border-[#554a40] bg-[#f4eee5] p-4 shadow-2xl"><div className="flex items-center justify-between"><div><div className="label-caps text-[#c2410c]">Personalization</div><h2 className="font-display text-lg font-bold">Desk details</h2></div><button data-testid="button-close-settings" type="button" onClick={() => setSettingsOpen(false)} className="icon-button"><X size={16} /></button></div><label className="mt-4 block"><span className="label-caps">Company name</span><input data-testid="input-company-name" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.companyName} onChange={(event) => setSettings((current) => ({ ...current, companyName: event.target.value }))} /></label><label className="mt-3 block"><span className="label-caps">Estimator initials</span><input data-testid="input-estimator-name" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.estimatorName} onChange={(event) => setSettings((current) => ({ ...current, estimatorName: event.target.value }))} /></label><label className="mt-3 block"><span className="label-caps">Default overhead</span><select data-testid="select-default-overhead" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.defaultOverhead} onChange={(event) => setSettings((current) => ({ ...current, defaultOverhead: Number(event.target.value) }))}>{[10, 15, 18, 22, 25].map((value) => <option key={value} value={value}>{value}%</option>)}</select></label><div className="mt-4 border-t border-[#d3cbc0] pt-3"><span className="label-caps">Company logo</span><div className="mt-2 flex items-center gap-3">{settings.logoDataUrl ? <img src={settings.logoDataUrl} alt="Current company logo" className="size-12 rounded-sm border border-[#d3cbc0] bg-white object-contain p-1" /> : <div className="flex size-12 items-center justify-center rounded-sm border border-dashed border-[#b9afa2] text-[#a39990]"><Plus size={18} /></div>}<label className="action-secondary flex-1 cursor-pointer justify-center"><Upload size={14} /> {settings.logoDataUrl ? 'Replace logo' : 'Add logo'}<input data-testid="input-company-logo" type="file" accept="image/png,image/jpeg,image/svg+xml,image/webp" onChange={handleLogoUpload} className="sr-only" /></label></div>{settings.logoDataUrl && <button data-testid="button-remove-logo" type="button" onClick={() => setSettings((current) => ({ ...current, logoDataUrl: '' }))} className="mt-2 text-xs font-bold text-[#a32e29] hover:underline">Remove logo</button>}</div><div className="mt-4 border-t border-[#d3cbc0] pt-3 font-mono text-[10px] uppercase tracking-wider text-[#8e8176]">Personalization saved locally in this browser</div></div>}
-      {draftDrawer && <DraftDrawer estimates={managedEstimates} currentId={draft.estimateId ?? ''} isLoading={isEstimateLoading} error={estimateError} onClose={() => setDraftDrawer(false)} onOpen={(estimateId) => void openEstimate(estimateId)} onNew={newEstimate} />}
+      {draftDrawer && <DraftDrawer estimates={managedEstimates} currentId={draft.estimateId ?? ''} isLoading={isEstimateLoading} error={estimateError} onClose={() => setDraftDrawer(false)} onOpen={(estimateId) => void openEstimate(estimateId)} onNew={newEstimate} onApprove={approveEstimate} />}
       {toast && <div data-testid="status-toast" role="status" className="fixed bottom-5 left-1/2 z-[60] -translate-x-1/2 rounded-sm bg-[#29231f] px-4 py-3 font-mono text-xs font-bold text-[#f4eee5] shadow-xl">{toast}</div>}
     </div>
   );

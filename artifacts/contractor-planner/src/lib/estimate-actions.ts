@@ -135,6 +135,13 @@ export function sendSavedEstimateByEmail(estimateId: string) {
   });
 }
 
+export function approveEstimateInternally(estimateId: string, approverName = "Office approval") {
+  return apiRequest<{ alreadyApproved: boolean; estimateId: string; jobId: string; estimateNumber: string; approverName?: string }>(`/api/estimates/${encodeURIComponent(estimateId)}/approve`, {
+    method: "POST",
+    body: JSON.stringify({ approverName }),
+  });
+}
+
 export async function getManagedEstimates(): Promise<ManagedEstimate[]> {
   const result = await apiRequest<{ estimates: ManagedEstimate[] }>("/api/estimates");
   return result.estimates;
