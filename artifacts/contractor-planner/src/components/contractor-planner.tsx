@@ -58,6 +58,7 @@ import {
   type EstimateVersionStatus,
 } from '@/lib/estimate-actions';
 import { createCustomer, createDirectJob, getCustomers, type CustomerRecord } from '@/lib/operations-actions';
+import { FinancialsPanel } from './financials-panel';
 
 type BidCategory = 'Handyman' | 'Lawn Care' | 'Landscape';
 type BidStatus = EstimateVersionStatus;
@@ -125,18 +126,6 @@ type TimesheetEntry = {
   notes: string;
 };
 
-type Invoice = {
-  id: string;
-  estimateId: string;
-  jobName: string;
-  client: string;
-  address: string;
-  amount: number;
-  overhead: number;
-  lines: BidLine[];
-  issuedAt: string;
-  status: 'ready';
-};
 
 // Johnson City, TX area starting-price library. These are planning averages, not live quotes.
 // Benchmarks reviewed 2026-10-21: Housecall Pro handyman pricing guide,
@@ -254,20 +243,6 @@ function readPlannerSettings(): PlannerSettings {
   };
 }
 
-function normalizeInvoice(value: Partial<Invoice>): Invoice {
-  return {
-    id: value.id ?? `INV-${Date.now().toString().slice(-6)}`,
-    estimateId: value.estimateId ?? '',
-    jobName: value.jobName ?? 'Completed job',
-    client: value.client ?? '',
-    address: value.address ?? '',
-    amount: value.amount ?? 0,
-    overhead: value.overhead ?? 0,
-    lines: value.lines ?? [],
-    issuedAt: value.issuedAt ?? new Date().toISOString(),
-    status: value.status ?? 'ready',
-  };
-}
 
 const SERVICE_TYPE_BY_CATEGORY: Record<BidCategory, FixedPriceEstimatePayload['serviceType']> = {
   Handyman: 'handyman',
@@ -519,25 +494,11 @@ function serviceAgreementHtml(draft: BidDraft, settings: PlannerSettings) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Service Agreement · ${escapeHtml(draft.jobName || settings.companyName)}</title><style>${documentStyles()}</style></head><body>${serviceAgreementMarkup(draft, settings)}</body></html>`;
 }
 
-function invoiceDocumentMarkup(invoice: Invoice, draft: BidDraft, settings: PlannerSettings) {
-  const totalCents = Math.max(0, Math.round(invoice.amount * 100));
-  const serviceSubtotalCents = invoice.lines.reduce((sum, line) => sum + bidLineTotalCents(line), 0);
-  const adjustmentCents = Math.max(0, totalCents - serviceSubtotalCents);
-  const estimateNumber = draft.estimateNumber || 'Estimate';
-  const logo = settings.logoDataUrl ? `<img class="solo-doc-logo" src="${escapeHtml(settings.logoDataUrl)}" alt="${escapeHtml(settings.companyName)} logo">` : '';
-  const rows = invoice.lines.map((line) => `<tr><td><strong>${escapeHtml(line.service)}</strong><small>${escapeHtml(line.category)} · ${escapeHtml(String(line.qty))} ${escapeHtml(line.unit)}</small></td><td>${money(bidLineTotalCents(line) / 100)}</td></tr>`).join('');
-  const adjustmentRow = adjustmentCents > 0 ? `<tr><td><strong>Project-level fixed-price adjustment</strong></td><td>${money(adjustmentCents / 100)}</td></tr>` : '';
-  const issuedDate = new Date(invoice.issuedAt).toLocaleDateString('en-US');
-  return `<article class="solo-doc solo-invoice"><header class="solo-doc-header"><div class="solo-doc-brand">${logo}<div><div class="solo-doc-company">${escapeHtml(settings.companyName || 'Solo Stone Services')}</div><div class="solo-doc-kicker">Handyman · Lawn · Landscape</div></div></div><div class="solo-doc-number"><span>Date</span><strong>${escapeHtml(issuedDate)}</strong><span>Invoice No:</span><strong>${escapeHtml(invoice.id)}</strong></div></header><div class="solo-doc-overview"><div class="solo-doc-party"><div class="solo-doc-label">Bill to:</div><strong>${escapeHtml(invoice.client || 'Client not named')}</strong>${escapeHtml(invoice.address || 'Service address not provided')}<br><span>Estimate ${escapeHtml(estimateNumber)}</span></div><div class="solo-doc-party solo-doc-contact"><div class="solo-doc-label">Contact Info:</div>${escapeHtml(draft.contact || invoice.client || 'Customer contact not provided')}<br>${escapeHtml(draft.customerEmail || 'Email not provided')}</div></div><section class="solo-invoice-summary"><h2>Payment Summary</h2><div class="solo-invoice-summary-grid"><div><span>Accepted Estimate</span><strong>${money(totalCents / 100)}</strong></div><div><span>Deposit Paid</span><strong>${money(0)}</strong></div><div><span>Final Payment</span><strong>${money(0)}</strong></div><div><span>Balance Due</span><strong>${money(totalCents / 100)}</strong></div></div></section><section><h2>Work</h2><table class="solo-doc-table"><thead><tr><th>Date</th><th>Service Description</th><th>Price</th><th>Qty</th><th>Total</th></tr></thead><tbody>${rows || '<tr><td colspan="5">No invoice line items.</td></tr>'}${adjustmentRow}</tbody></table><div class="solo-doc-total"><span>Invoice Total</span><strong>${money(totalCents / 100)}</strong></div></section><div class="solo-invoice-fields"><div><strong>Payment Method:</strong> ____________________</div><div><strong>Payment Status:</strong> Open / Balance Due</div></div><div class="solo-doc-invoice-note">This invoice reflects the fixed-price work listed on the estimate. Additional work requires a separate estimate. ${escapeHtml(draft.fixedPriceStatement || FIXED_PRICE_STATEMENT)}</div><div class="solo-doc-signatures"><div>Company Signature/Date</div><div>Customer Signature/Date</div></div><div class="solo-invoice-prepared">Prepared By: Jenn Requenes, Solo Stone Services Accounts</div><footer class="solo-doc-footer">Office: ${COMPANY_OFFICE} · ${COMPANY_EMAIL} · Cell: ${COMPANY_CELL}</footer></article>`;
-}
 
 function estimateHtml(draft: BidDraft, settings: PlannerSettings) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(draft.estimateNumber || draft.jobName || 'Estimate')} · ${escapeHtml(settings.companyName)}</title><style>${documentStyles()}</style></head><body>${estimateDocumentMarkup(draft, settings)}</body></html>`;
 }
 
-function invoiceHtml(invoice: Invoice, draft: BidDraft, settings: PlannerSettings) {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(invoice.id)} · ${escapeHtml(settings.companyName)}</title><style>${documentStyles()}</style></head><body>${invoiceDocumentMarkup(invoice, draft, settings)}</body></html>`;
-}
 
 function timesheetHours(entry: TimesheetEntry) {
   const [startHour, startMinute] = entry.start.split(':').map(Number);
@@ -779,8 +740,9 @@ function ClientsPanel() {
   return <main className="mx-auto max-w-[1600px] p-3 pb-16 md:p-7 md:pb-20"><div className="mb-5"><div className="label-caps text-[#64743b]">Customer care · direct entry</div><h1 className="mt-2 font-display text-4xl font-bold tracking-[-0.05em] text-[#29231f] md:text-6xl">Clients & jobs</h1><p className="mt-3 text-base text-[#786e66]">Add an existing customer and schedule work without creating an estimate.</p></div>{message && <div role="status" className="mb-5 rounded-sm border border-[#c9c0b5] bg-[#f7f2ea] px-4 py-3 text-sm text-[#5d5148]">{message}</div>}<div className="grid items-start gap-5 xl:grid-cols-2"><form onSubmit={addCustomer} className="workbook-page rounded-md p-5 md:p-7"><div className="label-caps text-[#64743b]">New customer</div><h2 className="mt-1 font-display text-2xl font-bold">Add client and address</h2><div className="mt-5 grid gap-3 sm:grid-cols-2">{field('Name', customer.name, (value) => setCustomer((current) => ({ ...current, name: value })), 'text', true)}{field('Email', customer.email, (value) => setCustomer((current) => ({ ...current, email: value })), 'email')}{field('Phone', customer.phone, (value) => setCustomer((current) => ({ ...current, phone: value })))}{field('Service address', customer.address, (value) => setCustomer((current) => ({ ...current, address: value })), 'text', true)}{field('City', customer.city, (value) => setCustomer((current) => ({ ...current, city: value })))}{field('State', customer.region, (value) => setCustomer((current) => ({ ...current, region: value })))}{field('ZIP', customer.zip, (value) => setCustomer((current) => ({ ...current, zip: value })))}</div><button type="submit" className="action-primary mt-5">Add customer</button></form><form onSubmit={scheduleJob} className="workbook-page rounded-md p-5 md:p-7"><div className="label-caps text-[#64743b]">Direct scheduling</div><h2 className="mt-1 font-display text-2xl font-bold">Schedule a job</h2><label className="mt-5 block"><span className="label-caps">Customer</span><select required value={selectedCustomerId} onChange={(event) => setSelectedCustomerId(event.target.value)} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm"><option value="">Select existing customer</option>{customers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><div className="mt-3 grid gap-3 sm:grid-cols-2">{field('Job title', job.title, (value) => setJob((current) => ({ ...current, title: value })), 'text', true)}{field('Date', job.date, (value) => setJob((current) => ({ ...current, date: value })), 'date', true)}{field('Start time', job.start, (value) => setJob((current) => ({ ...current, start: value })), 'time', true)}{field('End time', job.end, (value) => setJob((current) => ({ ...current, end: value })), 'time', true)}</div><label className="mt-3 block"><span className="label-caps">Service type</span><select value={job.type} onChange={(event) => setJob((current) => ({ ...current, type: event.target.value as typeof current.type }))} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm"><option value="handyman">Handyman</option><option value="lawn_care">Lawn care</option><option value="landscaping">Landscaping</option><option value="construction">Contract labor</option></select></label>{field('Flat price (optional)', job.price, (value) => setJob((current) => ({ ...current, price: value })), 'number')}<button type="submit" className="action-primary mt-5" disabled={!selected}>Schedule job</button>{selected && <p className="mt-3 text-xs text-[#786e66]">Address: {selected.properties[0]?.addressLine1 || 'No address on file'}</p>}</form></div></main>;
 }
 
-function OperationsPanel({ panel }: { panel: PanelId }) {
+function OperationsPanel({ panel, companyName, logoSrc }: { panel: PanelId; companyName: string; logoSrc?: string }) {
   if (panel === 'clients') return <ClientsPanel />;
+  if (panel === 'financials') return <FinancialsPanel companyName={companyName} logoSrc={logoSrc} officePhone={COMPANY_OFFICE} cellPhone={COMPANY_CELL} email={COMPANY_EMAIL} />;
   const details: Record<Exclude<PanelId, 'bid' | 'timesheets'>, { eyebrow: string; title: string; description: string; action: string }> = {
     morning: { eyebrow: 'Today · ready for your first job', title: 'Today', description: 'Add your real visits and office follow-ups as they are booked.', action: 'Your daily schedule will appear here once you add a job.' },
     site: { eyebrow: 'Field work · no jobs yet', title: 'Field Work', description: 'Keep the field owner’s stops, progress notes, and closeout details together.', action: 'Create an estimate first, then use its job details here.' },
@@ -1150,7 +1112,6 @@ export function ContractorPlanner({ onSignOut }: { onSignOut?: () => void }) {
   const [isSavingEstimate, setIsSavingEstimate] = useState(false);
   const [isSendingEstimate, setIsSendingEstimate] = useState(false);
   const [timesheets, setTimesheets] = useState<TimesheetEntry[]>(() => readStorage<TimesheetEntry[]>('contractor-planner-timesheets', INITIAL_TIMESHEETS).filter((entry) => !['time-1', 'time-2'].includes(entry.id)));
-  const [invoices, setInvoices] = useState<Invoice[]>(() => readStorage<Partial<Invoice>[]>('contractor-planner-invoices', []).map(normalizeInvoice));
 
   const refreshEstimateInbox = async () => {
     const estimates = await getManagedEstimates();
@@ -1188,7 +1149,6 @@ export function ContractorPlanner({ onSignOut }: { onSignOut?: () => void }) {
   useEffect(() => { window.localStorage.setItem('contractor-planner-settings', JSON.stringify(settings)); }, [settings]);
   useEffect(() => { window.localStorage.setItem('contractor-planner-category', JSON.stringify(selectedCategory)); }, [selectedCategory]);
   useEffect(() => { window.localStorage.setItem('contractor-planner-timesheets', JSON.stringify(timesheets)); }, [timesheets]);
-  useEffect(() => { window.localStorage.setItem('contractor-planner-invoices', JSON.stringify(invoices)); }, [invoices]);
   useEffect(() => { if (!toast) return; const timer = window.setTimeout(() => setToast(''), 4200); return () => window.clearTimeout(timer); }, [toast]);
 
   const persistDraft = async (requireEmail = false) => {
@@ -1284,11 +1244,9 @@ export function ContractorPlanner({ onSignOut }: { onSignOut?: () => void }) {
     setActivePanel('bid');
     setToast('New estimate started. It will not be stored until you choose Save draft.');
   };
-  const printDocument = (target: 'estimate' | 'timesheets' | 'invoice' | 'page') => { document.body.dataset.printTarget = target; window.print(); window.setTimeout(() => { delete document.body.dataset.printTarget; }, 500); };
+  const printDocument = (target: 'estimate' | 'timesheets' | 'page') => { document.body.dataset.printTarget = target; window.print(); window.setTimeout(() => { delete document.body.dataset.printTarget; }, 500); };
   const downloadEstimate = async () => { const html = await inlineLogoForDownload(estimateHtml(draft, settings), settings.logoDataUrl); downloadText(`${safeFileName(draft.jobName)}-estimate.html`, html, 'text/html'); setToast('Estimate download started'); };
   const downloadAgreement = async () => { const html = await inlineLogoForDownload(serviceAgreementHtml(draft, settings), settings.logoDataUrl); downloadText(`${safeFileName(draft.jobName || 'service')}-agreement.html`, html, 'text/html'); setToast('Service agreement download started'); };
-  const currentInvoice = invoices.find((invoice) => invoice.estimateId === draft.id);
-  const downloadInvoice = async () => { if (!currentInvoice) return; const html = await inlineLogoForDownload(invoiceHtml(currentInvoice, draft, settings), settings.logoDataUrl); downloadText(`${safeFileName(currentInvoice.id)}-invoice.html`, html, 'text/html'); setToast('Invoice download started'); };
   const downloadTimesheets = () => { downloadText(`${safeFileName(settings.companyName)}-timesheets.csv`, timesheetCsv(timesheets, settings.companyName), 'text/csv;charset=utf-8'); setToast('Timesheet CSV download started'); };
   const handleLogoUpload = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -1306,10 +1264,8 @@ export function ContractorPlanner({ onSignOut }: { onSignOut?: () => void }) {
       <header className="sticky top-0 z-40 border-b-4 border-[#64743b] bg-[#29231f] text-[#f4eee5] shadow-xl"><div className="mx-auto max-w-[1600px] px-3 sm:px-4 md:px-8"><div className="flex items-center justify-between gap-3 py-3.5"><div className="flex min-w-0 items-center gap-3"><div className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-sm bg-[#171914] p-1">{settings.logoDataUrl ? <img src={settings.logoDataUrl} alt="" className="size-full object-contain" /> : <HardHat size={23} />}</div><div className="min-w-0"><div className="max-w-[190px] truncate font-display text-[13px] font-bold uppercase tracking-[0.04em] leading-none sm:max-w-none sm:text-base sm:tracking-[0.1em] md:text-xl md:tracking-[0.12em]">{settings.companyName}</div><div className="mt-1 hidden items-center gap-2 font-mono text-[9px] uppercase tracking-wider text-[#b9afa2] sm:flex"><span>Landscaping · Stonework · Property Maintenance</span></div></div></div><div className="flex shrink-0 items-center gap-1.5 md:gap-2.5"><div className="hidden text-right lg:block"><div className="text-xs font-bold">This week</div><div className="font-mono text-[10px] text-[#b9afa2]">OFFICE + FIELD</div></div><button data-testid="button-print-page" type="button" onClick={() => printDocument('page')} className="icon-button-dark" aria-label="Print current page" title="Print current page"><Printer size={17} /></button><button data-testid="button-settings" type="button" onClick={() => setSettingsOpen((open) => !open)} className="icon-button-dark" aria-label="Open settings"><Settings2 size={18} /></button>{onSignOut && <button data-testid="button-sign-out" type="button" onClick={onSignOut} className="inline-flex items-center gap-1.5 rounded-md bg-[#f4eee5] px-2.5 py-2 text-xs font-bold text-[#29231f] shadow-sm transition-colors hover:bg-white" aria-label="Sign out"><LogOut size={15} /><span className="hidden sm:inline">Sign out</span></button>}<button data-testid="button-mobile-menu" type="button" onClick={() => setMobileNav((open) => !open)} className="icon-button-dark md:hidden" aria-label="Toggle navigation">{mobileNav ? <PanelLeftClose size={20} /> : <Menu size={20} />}</button></div></div><nav className={`${mobileNav ? 'flex' : 'hidden'} planner-scrollbar -mx-1 min-w-0 gap-1 overflow-x-auto pb-0 md:flex`}>{TABS.map((tab) => { const Icon = tab.icon; return <button data-testid={`button-tab-${tab.id}`} type="button" key={tab.id} onClick={() => { setActivePanel(tab.id); setMobileNav(false); }} className={`flex shrink-0 items-center gap-1.5 rounded-t-md border-x-2 border-t-2 px-2.5 py-2.5 text-[11px] font-bold tracking-wide transition-colors sm:gap-2 sm:px-3 sm:text-xs lg:px-3.5 ${activePanel === tab.id ? 'border-[#29231f] bg-[#f4eee5] text-[#29231f]' : 'border-transparent bg-[#39322c] text-[#b9afa2] hover:bg-[#494037] hover:text-[#f4eee5]'}`}><Icon size={15} className={activePanel === tab.id ? 'text-[#64743b]' : ''} />{tab.label}</button>; })}</nav></div></header>
 
       {estimateError && <div data-testid="status-estimate-server-error" role="alert" className="mx-auto mt-3 w-[min(1544px,calc(100%-1.5rem))] rounded-sm border border-[#e4c98b] bg-[#fff8e7] px-4 py-3 text-sm text-[#6f4d0b]"><strong>Estimate sync needs attention.</strong> {estimateError} Saved estimates will be available once the app server can reach Field Command.</div>}
-      {activePanel === 'bid' ? <main className="print-estimate mx-auto flex w-full max-w-[1600px] justify-center p-3 pb-16 md:p-7 md:pb-20"><div className="grid w-full grid-cols-1 items-start gap-2 rounded-xl bg-[#29231f] p-2 shadow-2xl ring-1 ring-[#1f1b18] md:p-3 xl:grid-cols-2 xl:gap-3"><BidBuilder draft={draft} setDraft={setDraft} selectedCategory={selectedCategory} setSelectedCategory={setSelectedCategory} /><EstimateSummary draft={draft} settings={settings} setDraft={setDraft} onSave={() => void saveDraft()} onEmail={() => void emailEstimate()} onPrintEstimate={() => printDocument('estimate')} onDownloadEstimate={() => void downloadEstimate()} onDownloadAgreement={() => void downloadAgreement()} onOpenDrafts={() => setDraftDrawer(true)} isSaving={isSavingEstimate} isSending={isSendingEstimate} /></div></main> : activePanel === 'timesheets' ? <TimesheetsPanel entries={timesheets} setEntries={setTimesheets} jobs={jobs} companyName={settings.companyName} logoSrc={settings.logoDataUrl} onPrint={() => printDocument('timesheets')} onDownload={downloadTimesheets} /> : <OperationsPanel panel={activePanel} />}
+      {activePanel === 'bid' ? <main className="print-estimate mx-auto flex w-full max-w-[1600px] justify-center p-3 pb-16 md:p-7 md:pb-20"><div className="grid w-full grid-cols-1 items-start gap-2 rounded-xl bg-[#29231f] p-2 shadow-2xl ring-1 ring-[#1f1b18] md:p-3 xl:grid-cols-2 xl:gap-3"><BidBuilder draft={draft} setDraft={setDraft} selectedCategory={selectedCategory} setSelectedCategory={setSelectedCategory} /><EstimateSummary draft={draft} settings={settings} setDraft={setDraft} onSave={() => void saveDraft()} onEmail={() => void emailEstimate()} onPrintEstimate={() => printDocument('estimate')} onDownloadEstimate={() => void downloadEstimate()} onDownloadAgreement={() => void downloadAgreement()} onOpenDrafts={() => setDraftDrawer(true)} isSaving={isSavingEstimate} isSending={isSendingEstimate} /></div></main> : activePanel === 'timesheets' ? <TimesheetsPanel entries={timesheets} setEntries={setTimesheets} jobs={jobs} companyName={settings.companyName} logoSrc={settings.logoDataUrl} onPrint={() => printDocument('timesheets')} onDownload={downloadTimesheets} /> : <OperationsPanel panel={activePanel} companyName={settings.companyName} logoSrc={settings.logoDataUrl} />}
       {activePanel === 'bid' && <div className="customer-estimate-only" dangerouslySetInnerHTML={{ __html: estimateDocumentMarkup(draft, settings) }} />}
-
-      {currentInvoice && <div className="print-invoice-only" dangerouslySetInnerHTML={{ __html: invoiceDocumentMarkup(currentInvoice, draft, settings) }} />}
 
       {settingsOpen && <div className="fixed right-4 top-[74px] z-50 w-[min(340px,calc(100vw-2rem))] rounded-sm border border-[#554a40] bg-[#f4eee5] p-4 shadow-2xl"><div className="flex items-center justify-between"><div><div className="label-caps text-[#64743b]">Personalization</div><h2 className="font-display text-lg font-bold">Desk details</h2></div><button data-testid="button-close-settings" type="button" onClick={() => setSettingsOpen(false)} className="icon-button"><X size={16} /></button></div><label className="mt-4 block"><span className="label-caps">Company name</span><input data-testid="input-company-name" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.companyName} onChange={(event) => setSettings((current) => ({ ...current, companyName: event.target.value }))} /></label><label className="mt-3 block"><span className="label-caps">Estimator initials</span><input data-testid="input-estimator-name" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.estimatorName} onChange={(event) => setSettings((current) => ({ ...current, estimatorName: event.target.value }))} /></label><label className="mt-3 block"><span className="label-caps">Default overhead</span><select data-testid="select-default-overhead" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.defaultOverhead} onChange={(event) => setSettings((current) => ({ ...current, defaultOverhead: Number(event.target.value) }))}>{[10, 15, 18, 22, 25].map((value) => <option key={value} value={value}>{value}%</option>)}</select></label><div className="mt-4 border-t border-[#d3cbc0] pt-3"><span className="label-caps">Company logo</span><div className="mt-2 flex items-center gap-3">{settings.logoDataUrl ? <img src={settings.logoDataUrl} alt="Current company logo" className="size-12 rounded-sm border border-[#d3cbc0] bg-white object-contain p-1" /> : <div className="flex size-12 items-center justify-center rounded-sm border border-dashed border-[#b9afa2] text-[#a39990]"><Plus size={18} /></div>}<label className="action-secondary flex-1 cursor-pointer justify-center"><Upload size={14} /> {settings.logoDataUrl ? 'Replace logo' : 'Add logo'}<input data-testid="input-company-logo" type="file" accept="image/png,image/jpeg,image/svg+xml,image/webp" onChange={handleLogoUpload} className="sr-only" /></label></div>{settings.logoDataUrl && <button data-testid="button-remove-logo" type="button" onClick={() => setSettings((current) => ({ ...current, logoDataUrl: '' }))} className="mt-2 text-xs font-bold text-[#a32e29] hover:underline">Remove logo</button>}</div><div className="mt-4 border-t border-[#d3cbc0] pt-3 font-mono text-[10px] uppercase tracking-wider text-[#8e8176]">Personalization saved locally in this browser</div></div>}
       {draftDrawer && <DraftDrawer estimates={managedEstimates} currentId={draft.estimateId ?? ''} isLoading={isEstimateLoading} error={estimateError} onClose={() => setDraftDrawer(false)} onOpen={(estimateId) => void openEstimate(estimateId)} onNew={newEstimate} onApprove={approveEstimate} />}

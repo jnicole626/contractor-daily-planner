@@ -456,8 +456,8 @@
 .planner-app .action-primary:hover { background: #4d5b2d; border-color: #4d5b2d; }
 .planner-app .planner-input:focus { border-color: #64743b; box-shadow: 0 0 0 2px rgba(100, 116, 59, .16); }
 
-.print-invoice-only { display: none; }
 .customer-estimate-only { display: none; }
+.financial-invoice-print { display: none; }
 
 @media (max-width: 767px) {
   .workbook-page {
@@ -476,8 +476,7 @@
   .planner-app::before,
   .planner-app > header,
   .print-hide,
-  .fixed,
-  .print-invoice-only { display: none !important; }
+  .fixed { display: none !important; }
   .workbook-page { min-height: 0 !important; overflow: visible !important; padding: 12mm !important; border: 0 !important; box-shadow: none !important; background: #fff !important; break-inside: avoid; }
   .workbook-paper { background: #fff !important; box-shadow: none !important; }
   body[data-print-target="page"] .planner-app > main { display: block !important; width: 100% !important; max-width: none !important; padding: 0 !important; margin: 0 !important; }
@@ -523,9 +522,32 @@
   body[data-print-target="timesheets"] .planner-app > main:not(.print-timesheets) { display: none !important; }
   body[data-print-target="timesheets"] .print-timesheets { display: block !important; width: 100% !important; max-width: none !important; padding: 0 !important; margin: 0 !important; }
   body[data-print-target="timesheets"] .print-timesheets .workbook-paper { border: 1px solid #bbb !important; }
-  body[data-print-target="invoice"] .planner-app > main { display: none !important; }
-  body[data-print-target="invoice"] .print-invoice-only { display: block !important; position: static !important; padding: 0 !important; margin: 0 !important; color: #111 !important; }
-  .invoice-print-header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #64743b; padding-bottom: 16px; }
+  body[data-print-target="invoice"] .planner-app > main:not(.financials-panel) { display: none !important; }
+  body[data-print-target="invoice"] .planner-app > main.financials-panel { display: block !important; width: 100% !important; max-width: none !important; padding: 0 !important; margin: 0 !important; background: #fff !important; }
+  body[data-print-target="invoice"] .financials-screen-ui { display: none !important; }
+  body[data-print-target="invoice"] .financial-invoice-print { display: block !important; position: static !important; padding: 0 !important; margin: 0 !important; color: #111 !important; font-family: Arial, sans-serif !important; }
+  .financial-invoice-header { display: flex !important; justify-content: space-between !important; align-items: center !important; gap: 20px !important; padding-bottom: 18px !important; border-bottom: 4px solid #64743b !important; }
+  .financial-invoice-logo { max-width: 94px !important; max-height: 84px !important; object-fit: contain !important; }
+  .financial-invoice-company { color: #29231f !important; font-size: 17px !important; font-weight: 700 !important; letter-spacing: .08em !important; text-transform: uppercase !important; }
+  .financial-invoice-kicker { margin-top: 5px !important; color: #64743b !important; font-size: 11px !important; font-weight: 700 !important; letter-spacing: .14em !important; text-transform: uppercase !important; }
+  .financial-invoice-number { display: flex !important; flex-direction: column !important; gap: 3px !important; text-align: right !important; color: #786e66 !important; font-size: 11px !important; }
+  .financial-invoice-number strong { color: #29231f !important; font-size: 15px !important; }
+  .financial-invoice-parties { display: flex !important; justify-content: space-between !important; align-items: flex-start !important; gap: 24px !important; margin: 24px 0 !important; }
+  .financial-invoice-parties > div:first-child { display: flex !important; flex-direction: column !important; gap: 5px !important; color: #5d5148 !important; font-size: 12px !important; }
+  .financial-invoice-parties .label-caps { color: #64743b !important; font-size: 10px !important; font-weight: 700 !important; letter-spacing: .14em !important; text-transform: uppercase !important; }
+  .financial-invoice-parties strong { color: #29231f !important; font-size: 15px !important; }
+  .financial-invoice-balance { min-width: 190px !important; padding: 12px 15px !important; border: 2px solid #64743b !important; background: #f4eee5 !important; text-align: right !important; }
+  .financial-invoice-balance span { display: block !important; color: #64743b !important; font-size: 10px !important; font-weight: 700 !important; letter-spacing: .12em !important; text-transform: uppercase !important; }
+  .financial-invoice-balance strong { display: block !important; margin-top: 5px !important; font-size: 23px !important; }
+  .financial-invoice-table { width: 100% !important; border-collapse: collapse !important; font-size: 12px !important; }
+  .financial-invoice-table th, .financial-invoice-table td { padding: 10px 8px !important; border-bottom: 1px solid #ddd5ca !important; text-align: left !important; }
+  .financial-invoice-table th { background: #eee8df !important; color: #786e66 !important; font-size: 10px !important; letter-spacing: .1em !important; text-transform: uppercase !important; }
+  .financial-invoice-table th:last-child, .financial-invoice-table td:last-child { text-align: right !important; }
+  .financial-invoice-totals { width: 48% !important; margin: 18px 0 0 auto !important; }
+  .financial-invoice-totals > div { display: flex !important; justify-content: space-between !important; gap: 12px !important; padding: 5px 0 !important; color: #5d5148 !important; font-size: 12px !important; }
+  .financial-invoice-totals .financial-invoice-due { margin-top: 5px !important; padding: 10px !important; border-top: 2px solid #29231f !important; background: #f4eee5 !important; color: #29231f !important; font-weight: 700 !important; }
+  .financial-invoice-notes { margin-top: 20px !important; padding: 12px !important; background: #f4eee5 !important; color: #5d5148 !important; font-size: 12px !important; white-space: pre-wrap !important; }
+  .financial-invoice-contact { margin-top: 30px !important; padding-top: 12px !important; border-top: 1px solid #d3cbc0 !important; color: #786e66 !important; font-size: 10px !important; }
   table { break-inside: auto; }
   tr, img { break-inside: avoid; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }

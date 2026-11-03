@@ -33,6 +33,76 @@ export type DirectJobInput = {
   status: 'scheduled';
 };
 
+export type JobRecord = {
+  id: string;
+  jobNumber: string;
+  status: string;
+  title: string;
+  serviceType: string;
+  serviceDate: string | null;
+  fixedPriceCents: number | null;
+  currency: string;
+  completedAt: string | null;
+};
+
+export type JobListItem = {
+  job: JobRecord;
+  customerName: string;
+  propertyAddress: string;
+};
+
+export type InvoiceStatus = 'draft' | 'issued' | 'partially_paid' | 'paid' | 'void';
+export type ManualPaymentMethod = 'cash' | 'check' | 'bank_transfer' | 'card_manual' | 'other';
+
+export type InvoiceLineItem = {
+  description: string;
+  amountCents: number;
+  source: string;
+  changeOrderId?: string;
+};
+
+export type InvoiceRecord = {
+  id: string;
+  jobId: string;
+  invoiceNumber: string;
+  status: InvoiceStatus;
+  currency: string;
+  lineItems: InvoiceLineItem[];
+  subtotalCents: number;
+  taxCents: number;
+  totalCents: number;
+  amountPaidCents: number;
+  notes: string | null;
+  issuedAt: string | null;
+  paidAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type InvoiceListItem = {
+  invoice: InvoiceRecord;
+  jobNumber: string;
+  jobTitle: string;
+  customerName: string;
+};
+
+export type InvoicePayment = {
+  id: string;
+  invoiceId: string;
+  amountCents: number;
+  method: ManualPaymentMethod;
+  reference: string | null;
+  notes: string | null;
+  recordedAt: string;
+  createdAt: string;
+};
+
+export type InvoiceDetails = {
+  invoice: InvoiceRecord;
+  payments: InvoicePayment[];
+  balanceCents: number;
+};
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
     credentials: 'include',
@@ -62,4 +132,46 @@ export function createCustomer(input: {
 
 export function createDirectJob(input: DirectJobInput) {
   return request<{ job: { id: string; jobNumber: string; title: string } }>('/api/jobs', { method: 'POST', body: JSON.stringify(input) });
+}
+
+export function getJobs(): Promise<{ jobs: JobListItem[] }> {
+  return request('/api/jobs');
+}
+
+export function getInvoices(): Promise<{ invoices: InvoiceListItem[] }> {
+  return request('/api/invoices');
+}
+
+export function getInvoice(invoiceId: string): Promise<InvoiceDetails> {
+  return request(`/api/invoices/${encodeURIComponent(invoiceId)}`);
+}
+
+export function completeJobAndCreateInvoice(jobId: string, notes = ''): Promise<{
+  job: JobRecord;
+  invoice: InvoiceRecord;
+  alreadyCompleted: boolean;
+}> {
+  return request(`/api/jobs/${encodeURIComponent(jobId)}/complete`, {
+    method: 'POST',
+    body: JSON.stringify({ notes }),
+  });
+}
+
+export function issueInvoice(invoiceId: string): Promise<{ invoice: InvoiceRecord }> {
+  return request(`/api/invoices/${encodeURIComponent(invoiceId)}/issue`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
+export function recordInvoicePayment(invoiceId: string, input: {
+  amountCents: number;
+  method: ManualPaymentMethod;
+  reference: string;
+  notes: string;
+}): Promise<{ invoice: InvoiceRecord; payment: InvoicePayment; balanceCents: number }> {
+  return request(`/api/invoices/${encodeURIComponent(invoiceId)}/payments`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
 }
