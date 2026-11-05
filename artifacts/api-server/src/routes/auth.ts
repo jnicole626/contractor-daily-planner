@@ -33,6 +33,11 @@ function getClientIp(req: Parameters<RequestHandler>[0]): string {
   return req.ip || req.socket.remoteAddress || "unknown";
 }
 
+function isInvalidCredentialsError(error: { code?: string; message: string }): boolean {
+  return error.code?.toLowerCase() === "invalid_credentials" ||
+    error.message.trim().toLowerCase() === "invalid login credentials";
+}
+
 function pruneExpiredLoginWindows(now: number): void {
   for (const [ip, window] of failedLoginsByIp) {
     if (window.resetAt <= now) failedLoginsByIp.delete(ip);
@@ -119,7 +124,34 @@ const login: RequestHandler<
 
   try {
     const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-    if (error || data.user?.email?.trim().toLowerCase() !== config.allowedEmail) {
+    if (error) {
+      const code = typeof error.code === "string" ? error.code : "unknown";
+      console.warn("[auth] Supabase password sign-in failed", {
+        status: error.status ?? null,
+        code,
+        name: error.name,
+      });
+
+      if (code.toLowerCase() === "email_not_confirmed") {
+        res.status(403).json({
+          error: "The company Supabase Auth account needs email confirmation. Check the company inbox or Auth user settings.",
+        });
+        return;
+      }
+
+      if (isInvalidCredentialsError(error)) {
+        recordFailedLogin(clientIp, now);
+        res.status(401).json({ error: "Invalid email or password." });
+        return;
+      }
+
+      res.status(503).json({
+        error: "Supabase could not verify sign-in. This does not necessarily mean the password is wrong; check the Replit Console and Supabase settings.",
+      });
+      return;
+    }
+
+    if (data.user?.email?.trim().toLowerCase() !== config.allowedEmail) {
       recordFailedLogin(clientIp, now);
       res.status(401).json({ error: "Invalid email or password." });
       return;
