@@ -2,7 +2,6 @@ import { randomBytes } from "node:crypto";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { Router, type IRouter, type Request, type Response } from "express";
 import { z } from "zod/v4";
-import { requirePrivateAuth } from "../lib/private-auth";
 import { sendEstimateEmail } from "../lib/mailer";
 import { createEstimateAttachments } from "../lib/estimate-documents";
 import {
@@ -364,7 +363,7 @@ async function updateDraftEstimate(estimateId: string, input: EstimateInput, res
   return res.json(result);
 }
 
-router.get("/estimates", requirePrivateAuth, async (req: Request, res: Response) => {
+router.get("/estimates", async (req: Request, res: Response) => {
   try {
     const rows = await db.select({
       estimateId: estimates.id,
@@ -395,7 +394,7 @@ router.get("/estimates", requirePrivateAuth, async (req: Request, res: Response)
   }
 });
 
-router.get("/estimates/:estimateId", requirePrivateAuth, async (req: Request, res: Response) => {
+router.get("/estimates/:estimateId", async (req: Request, res: Response) => {
   const estimateId = Array.isArray(req.params.estimateId) ? req.params.estimateId[0] : req.params.estimateId;
   if (!estimateId) return sendError(res, 400, "An estimate ID is required.");
   try {
@@ -447,7 +446,7 @@ router.get("/estimates/:estimateId", requirePrivateAuth, async (req: Request, re
   }
 });
 
-router.get("/estimates/:estimateId/versions", requirePrivateAuth, async (req: Request, res: Response) => {
+router.get("/estimates/:estimateId/versions", async (req: Request, res: Response) => {
   const estimateId = Array.isArray(req.params.estimateId) ? req.params.estimateId[0] : req.params.estimateId;
   if (!estimateId) return sendError(res, 400, "An estimate ID is required.");
   try {
@@ -476,7 +475,7 @@ router.get("/estimates/:estimateId/versions", requirePrivateAuth, async (req: Re
   }
 });
 
-router.post("/estimates/:estimateId/approve", requirePrivateAuth, async (req: Request, res: Response) => {
+router.post("/estimates/:estimateId/approve", async (req: Request, res: Response) => {
   const estimateId = Array.isArray(req.params.estimateId) ? req.params.estimateId[0] : req.params.estimateId;
   if (!estimateId) return sendError(res, 400, "An estimate ID is required.");
   const approverName = typeof req.body?.approverName === "string" && req.body.approverName.trim()
@@ -511,7 +510,7 @@ router.post("/estimates/:estimateId/approve", requirePrivateAuth, async (req: Re
   }
 });
 
-router.post("/estimates", requirePrivateAuth, async (req: Request, res: Response) => {
+router.post("/estimates", async (req: Request, res: Response) => {
   const parsed = estimateInputSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid estimate data.", details: parsed.error.flatten() });
   if (parsed.data.intent !== "draft") return sendError(res, 400, "Save the estimate as a draft before using the email action.");
@@ -523,7 +522,7 @@ router.post("/estimates", requirePrivateAuth, async (req: Request, res: Response
   }
 });
 
-router.put("/estimates/:estimateId", requirePrivateAuth, async (req: Request, res: Response) => {
+router.put("/estimates/:estimateId", async (req: Request, res: Response) => {
   const parsed = estimateInputSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid estimate data.", details: parsed.error.flatten() });
   if (parsed.data.intent !== "draft") return sendError(res, 400, "Save the estimate as a draft before using the email action.");
@@ -540,7 +539,7 @@ router.put("/estimates/:estimateId", requirePrivateAuth, async (req: Request, re
   }
 });
 
-router.post("/estimates/:estimateId/revise", requirePrivateAuth, async (req: Request, res: Response) => {
+router.post("/estimates/:estimateId/revise", async (req: Request, res: Response) => {
   const estimateId = Array.isArray(req.params.estimateId) ? req.params.estimateId[0] : req.params.estimateId;
   if (!estimateId) return sendError(res, 400, "An estimate ID is required.");
   const parsed = estimateInputSchema.safeParse(req.body);
@@ -620,7 +619,7 @@ router.post("/estimates/:estimateId/revise", requirePrivateAuth, async (req: Req
   }
 });
 
-router.post("/estimates/:estimateId/send", requirePrivateAuth, async (req: Request, res: Response) => {
+router.post("/estimates/:estimateId/send", async (req: Request, res: Response) => {
   const estimateId = Array.isArray(req.params.estimateId) ? req.params.estimateId[0] : req.params.estimateId;
   if (!estimateId) return sendError(res, 400, "An estimate ID is required.");
 

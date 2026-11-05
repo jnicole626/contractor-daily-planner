@@ -10,7 +10,6 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.118.0",
     "@swc/helpers": "0.5.23",
     "@types/nodemailer": "^8.0.2",
     "@workspace/api-zod": "workspace:*",

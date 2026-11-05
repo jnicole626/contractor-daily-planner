@@ -1,12 +1,12 @@
-# SoloStone private app setup
+# Solo Stone private app setup
 
-The internal app uses one shared Supabase Auth account for the owners. Server code allows only `solostoneservices@gmail.com` to open the private dashboard or call business APIs; no deployment setting can widen that allowlist. There is no sign-up page in the app. Customers do not sign in or access the app; emailed estimate and service-agreement PDFs are signed and returned by email.
+The app no longer has an in-app login. The Replit deployment's **Private** access setting is the access barrier for the owner dashboard and business API. Keep the deployment private and verify its audience before using the app with real customer or job records. Anyone Replit permits to open the app can view and change its business data.
 
-## Supabase Auth setup
+## Replit access
 
-In Supabase, enable email/password sign-in and create the one user for `solostoneservices@gmail.com` through the dashboard. Use a strong password and store it in the business password manager. Disable public sign-ups in the Supabase Auth settings after creating the account. Google Cloud and Google OAuth are not required. Both owners can use the shared mailbox and account password, but the app will not distinguish which owner performed an action.
+In Replit, configure the deployment so only the intended account(s) can access it. Do not publish this app with a public deployment while the API is unprotected at the application level. If Replit privacy is changed or cannot enforce the access you need, restore an application-level authentication layer before sharing or publishing the app.
 
-Do not use a Supabase service-role or secret API key for sign-in. The app uses the public anon/publishable key only from its server to verify the email/password with Supabase Auth; database access is separately performed by the server through `DATABASE_URL`.
+The customer estimate approval endpoints still use secure estimate tokens, but Replit's private deployment may also block customers from opening emailed approval links. If customers need to open links without Replit access, the customer-facing approval page/API must be hosted separately or the app's private/public routing must be redesigned; do not make the owner dashboard public just to enable customer links.
 
 ## Replit Secrets
 
@@ -14,17 +14,16 @@ Add these values in the Replit app's **Tools → Secrets** panel. Do not commit 
 
 | Secret | Purpose |
 | --- | --- |
-| `SUPABASE_URL` | Supabase project URL. |
-| `SUPABASE_ANON_KEY` | Supabase anon key, or set `SUPABASE_PUBLISHABLE_KEY` to the project's publishable key instead. Never use a secret/service-role key here. |
-| `SESSION_SECRET` | Random signing secret for the app's eight-hour private session cookie. Generate one with `openssl rand -base64 48`. |
-| `DATABASE_URL` | PostgreSQL connection string used by Drizzle. |
-| `SMTP_HOST` | SMTP server host for sending estimate emails. |
+| `DATABASE_URL` | PostgreSQL connection string used by Drizzle to reach the Field Command database. |
+| `SMTP_HOST` | SMTP server host for estimate email delivery. |
 | `SMTP_PORT` | SMTP port, commonly 587 (STARTTLS) or 465 (TLS). |
 | `SMTP_USER` | SMTP account or provider-issued SMTP username. |
 | `SMTP_PASS` | SMTP password or provider-issued SMTP token; never use an ordinary Gmail password. |
 | `ESTIMATE_FROM_EMAIL` | Sender address verified with the chosen mail provider. |
 
 Optional settings are `APP_ORIGIN` (exact browser origin if proxy headers are unusual), `SMTP_SECURE`, `SMTP_REQUIRE_TLS`, and `BUSINESS_TIME_ZONE`. The timezone defaults to `America/Chicago`; set it to the actual service-area zone before dispatch is relied on.
+
+`SUPABASE_URL`, `SUPABASE_ANON_KEY` or `SUPABASE_PUBLISHABLE_KEY`, and `SESSION_SECRET` are no longer used for owner sign-in. You may remove those old secrets after pulling this version. Keep `DATABASE_URL` and SMTP settings; the app still needs them for records and estimate email.
 
 ## Database setup
 
@@ -34,12 +33,12 @@ Use the Supabase PostgreSQL connection string as `DATABASE_URL`. Apply the Drizz
 pnpm --filter @workspace/db exec drizzle-kit migrate
 ```
 
-Apply migrations to a new or test database first. Do not run migrations against production until the schema change has been reviewed and a backup is available.
+The Field Command application tables have already been created for this project; do not rerun migrations unless a later schema change requires them. Apply future migrations to a new or test database first, and review them before applying to production.
 
-## Security and operations notes
+## Operations notes
 
-- Serve the internal app and API over HTTPS. The session cookie is `HttpOnly`, signed, and short-lived; unsafe authenticated requests require a same-origin browser origin.
-- The server accepts only `solostoneservices@gmail.com`, even if another user exists in the Supabase project. The app has no public registration form.
-- Customers do not sign in or access a customer portal. Email delivery uses SMTP and attaches the estimate and landscaping service agreement as PDFs for signature and reply. If email settings are absent, estimates can still be saved as drafts, but sending reports a configuration error and does not mark the estimate as sent.
+- Replit's **Private** access setting is required because owner-facing API routes no longer ask for an app password.
+- Customers do not have an app account. Estimate email delivery uses SMTP and attaches the estimate/service-agreement documents; email settings must be present to send.
+- If an emailed customer approval link must work for someone without Replit access, use a separately hosted customer-facing route rather than making this whole app public.
 - Dispatch applies team-member weekly availability and a 30-minute buffer before and after assigned jobs.
 - Service plans support recurring lawn-care and landscaping visits; handyman and construction jobs can be quoted as individual fixed-price work.

@@ -9,7 +9,6 @@ export const modules: ModuleMap = {
   "./components/mockups/job-planners/InvoiceManager.tsx": () => import("../components/mockups/job-planners/InvoiceManager.tsx"),
   "./components/mockups/job-planners/JobOperations.tsx": () => import("../components/mockups/job-planners/JobOperations.tsx"),
   "./components/mockups/job-planners/Lawyer.tsx": () => import("../components/mockups/job-planners/Lawyer.tsx"),
-  "./components/mockups/job-planners/LoginScreen.tsx": () => import("../components/mockups/job-planners/LoginScreen.tsx"),
   "./components/mockups/job-planners/Realtor.tsx": () => import("../components/mockups/job-planners/Realtor.tsx"),
   "./components/mockups/job-planners/ServicePlans.tsx": () => import("../components/mockups/job-planners/ServicePlans.tsx"),
   "./components/mockups/job-planners/TeamManager.tsx": () => import("../components/mockups/job-planners/TeamManager.tsx")
