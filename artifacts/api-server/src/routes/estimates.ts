@@ -504,9 +504,9 @@ router.post("/estimates/:estimateId/approve", async (req: Request, res: Response
     return res.json(result);
   } catch (error) {
     if (error instanceof Error && error.message === "ESTIMATE_NOT_FOUND") return sendError(res, 404, "Estimate not found.");
-    if (error instanceof Error && error.message === "ESTIMATE_NOT_APPROVABLE") return sendError(res, 409, "Only a draft or emailed estimate can be marked approved.");
+    if (error instanceof Error && error.message === "ESTIMATE_NOT_APPROVABLE") return sendError(res, 409, "Only a draft or emailed estimate can be approved.");
     req.log?.error({ error }, "Failed to approve estimate internally");
-    return sendError(res, 500, "Could not mark this estimate approved.");
+    return sendError(res, 500, "Could not record approval for this estimate.");
   }
 });
 
