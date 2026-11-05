@@ -1,0 +1,20 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1792444324427,
+      "tag": "0001_customer_jobs_estimates",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1792444324428,
+      "tag": "0002_workflow_operations",
+      "breakpoints": true
+    }
+  ]
+}

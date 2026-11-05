@@ -3,8 +3,10 @@ import cors from "cors";
 import pinoHttp from "pino-http";
 import router from "./routes";
 import { logger } from "./lib/logger";
+import { initializeEstimateMailer } from "./lib/mailer-bootstrap";
 
 const app: Express = express();
+initializeEstimateMailer();
 
 app.use(
   pinoHttp({
