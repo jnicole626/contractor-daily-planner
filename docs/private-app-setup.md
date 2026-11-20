@@ -33,7 +33,9 @@ Use the Supabase PostgreSQL connection string as `DATABASE_URL`. Apply the Drizz
 pnpm --filter @workspace/db exec drizzle-kit migrate
 ```
 
-The Field Command application tables have already been created for this project; do not rerun migrations unless a later schema change requires them. Apply future migrations to a new or test database first, and review them before applying to production.
+Migration `0003_internal_estimate_approval` updates the database trigger so the office can record approval of a saved draft. Apply it to the same database the Replit deployment uses before releasing this version. Confirm the migration history and take a backup first. If the tables were originally created outside Drizzle, verify the schema and migration history before running the migration command.
+
+For a customer or estimate API error on the published app, check the API deployment logs and verify that its `DATABASE_URL` points to the intended database. The `/api/healthz` endpoint only confirms the HTTP server is running.
 
 ## Operations notes
 

@@ -40,6 +40,8 @@ export type JobRecord = {
   title: string;
   serviceType: string;
   serviceDate: string | null;
+  scheduledStart: string | null;
+  scheduledEnd: string | null;
   fixedPriceCents: number | null;
   currency: string;
   completedAt: string | null;
@@ -121,17 +123,29 @@ export function getCustomers(): Promise<{ customers: CustomerRecord[] }> {
   return request('/api/customers');
 }
 
-export function createCustomer(input: {
+export async function createCustomer(input: {
   name: string;
   email: string;
   phone: string;
   property: { addressLine1: string; addressLine2: string; city: string; region: string; postalCode: string; accessNotes: string };
 }) {
-  return request<{ customer: CustomerRecord; property: CustomerProperty }>('/api/customers', { method: 'POST', body: JSON.stringify(input) });
+  // The create route returns the new property beside the customer. Match the lookup shape.
+  const { customer, property } = await request<{
+    customer: Omit<CustomerRecord, 'properties'>;
+    property: CustomerProperty;
+  }>('/api/customers', { method: 'POST', body: JSON.stringify(input) });
+  return { customer: { ...customer, properties: [property] } };
 }
 
 export function createDirectJob(input: DirectJobInput) {
   return request<{ job: { id: string; jobNumber: string; title: string } }>('/api/jobs', { method: 'POST', body: JSON.stringify(input) });
+}
+
+export function scheduleApprovedJob(jobId: string, scheduledStart: string, scheduledEnd: string) {
+  return request<{ job: JobRecord }>(`/api/jobs/${encodeURIComponent(jobId)}/schedule`, {
+    method: 'POST',
+    body: JSON.stringify({ scheduledStart, scheduledEnd }),
+  });
 }
 
 export function getJobs(): Promise<{ jobs: JobListItem[] }> {

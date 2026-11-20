@@ -145,7 +145,7 @@ export function FinancialsPanel({ companyName, logoSrc, officePhone, cellPhone, 
     estimates.filter((estimate) => estimate.versionStatus === 'accepted').map((estimate) => [estimate.jobId, estimate]),
   ), [estimates]);
   const invoiceCandidates = useMemo(() => jobs.filter(({ job }) =>
-    ['approved', 'scheduled', 'in_progress'].includes(job.status)
+    ['scheduled', 'in_progress'].includes(job.status)
       && !invoiceJobIds.has(job.id)
       && (job.fixedPriceCents !== null || acceptedEstimateByJob.has(job.id)),
   ), [jobs, invoiceJobIds, acceptedEstimateByJob]);
@@ -294,7 +294,7 @@ export function FinancialsPanel({ companyName, logoSrc, officePhone, cellPhone, 
           <div className="space-y-5">
             <section className="workbook-page rounded-md p-4 md:p-5">
               <div className="mb-4 flex items-start justify-between gap-3"><div><div className="label-caps text-[#64743b]">Work completed</div><h2 className="mt-1 font-display text-2xl font-bold">Ready to invoice</h2></div><span className="rounded-full border border-[#d3cbc0] bg-white/70 px-2.5 py-1 font-mono text-[10px] uppercase tracking-wide text-[#786e66]">{invoiceCandidates.length} jobs</span></div>
-              <p className="mb-4 text-sm leading-6 text-[#786e66]">Only approved, scheduled, or in-progress jobs with a fixed job price or accepted estimate can create an invoice. Completing a job creates a draft; it does not send or issue it.</p>
+              <p className="mb-4 text-sm leading-6 text-[#786e66]">Scheduled and in-progress jobs with a fixed job price or accepted estimate can create an invoice. Completing a job creates a draft; it does not send or issue it.</p>
               {loading ? <div className="rounded-sm border border-dashed border-[#b9afa2] p-5 text-center text-sm text-[#786e66]">Loading billable jobs…</div>
                 : invoiceCandidates.length === 0 ? <div data-testid="empty-invoice-candidates" className="rounded-sm border border-dashed border-[#b9afa2] bg-white/40 p-5 text-center text-sm text-[#786e66]">No billable active jobs are ready. Approve an estimate or add a fixed price to a scheduled job first.</div>
                   : <div className="space-y-2">{invoiceCandidates.map((candidate) => {
