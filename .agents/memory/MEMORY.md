@@ -1,0 +1,1 @@
+- [Staff access scope](staff-access-scope.md) — authentication is for invited staff, not customer accounts.
