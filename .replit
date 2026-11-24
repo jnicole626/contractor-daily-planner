@@ -25,7 +25,7 @@ defaultBucketID = "replit-objstore-00b62520-15e5-4504-9465-849a85586c3c"
 [userenv]
 
 [userenv.development]
-CLERK_OWNER_EMAIL = "solostoneservices@gmail.com"
+CLERK_OWNER_EMAIL = "jennsmith9221@gmail.com"
 
 [userenv.shared]
 
