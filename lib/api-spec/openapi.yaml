@@ -10,6 +10,10 @@ servers:
 tags:
   - name: health
     description: Health operations
+  - name: staff
+    description: Staff access operations
+  - name: jobs
+    description: Job operations
 paths:
   /healthz:
     get:
@@ -24,8 +28,88 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+  /staff/invitations:
+    post:
+      operationId: createStaffInvitation
+      tags: [staff]
+      summary: Invite a staff member
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StaffInvitationInput"
+      responses:
+        "201":
+          description: Staff invitation created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffInvitationResult"
+        "400":
+          description: Invalid email address
+        "401":
+          description: Sign-in required
+        "403":
+          description: Owner access required
+        "409":
+          description: Existing account or invitation
+        "502":
+          description: Invitation provider unavailable
+  /jobs/{jobId}/start:
+    post:
+      operationId: startJob
+      tags: [jobs]
+      summary: Start an approved or scheduled job
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Job started
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StartJobResult"
+        "401":
+          description: Sign-in required
+        "403":
+          description: Staff access required
+        "409":
+          description: Job cannot be started
 components:
   schemas:
+    StaffInvitationInput:
+      type: object
+      required: [email]
+      properties:
+        email:
+          type: string
+          maxLength: 254
+    StaffInvitationResult:
+      type: object
+      required: [invitationId, status]
+      properties:
+        invitationId:
+          type: string
+        status:
+          type: string
+    StartJobResult:
+      type: object
+      required: [job]
+      properties:
+        job:
+          type: object
+          required: [id, status]
+          properties:
+            id:
+              type: string
+            status:
+              type: string
+              enum: [in_progress]
     HealthStatus:
       type: object
       properties:

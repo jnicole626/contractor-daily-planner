@@ -20,11 +20,13 @@ import {
   Home,
   Leaf,
   Menu,
+  MapPin,
   Paintbrush,
   PanelLeftClose,
   Phone,
   Plus,
   Printer,
+  RefreshCw,
   Receipt,
   Save,
   Settings2,
@@ -38,12 +40,14 @@ import {
   Upload,
   UserCheck,
   Users,
+  LogOut,
   Wind,
   Wrench,
   X,
   XCircle,
 } from 'lucide-react';
 import { useEffect, useMemo, useState, type ChangeEvent, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+import { useCreateStaffInvitation, useHealthCheck, useStartJob } from '@workspace/api-client-react';
 import {
   createEstimateRevision,
   approveEstimateInternally,
@@ -56,7 +60,7 @@ import {
   type SavedEstimate,
   type EstimateVersionStatus,
 } from '@/lib/estimate-actions';
-import { createCustomer, createDirectJob, getCustomers, type CustomerRecord } from '@/lib/operations-actions';
+import { createCustomer, createDirectJob, getCustomers, getJobs, type CustomerRecord, type JobListItem } from '@/lib/operations-actions';
 import { FinancialsPanel } from './financials-panel';
 
 type BidCategory = 'Handyman' | 'Lawn Care' | 'Landscape';
@@ -739,9 +743,58 @@ function ClientsPanel() {
   return <main className="mx-auto max-w-[1600px] p-3 pb-16 md:p-7 md:pb-20"><div className="mb-5"><div className="label-caps text-[#64743b]">Customer care · direct entry</div><h1 className="mt-2 font-display text-4xl font-bold tracking-[-0.05em] text-[#29231f] md:text-6xl">Clients & jobs</h1><p className="mt-3 text-base text-[#786e66]">Add an existing customer and schedule work without creating an estimate.</p></div>{message && <div role="status" className="mb-5 rounded-sm border border-[#c9c0b5] bg-[#f7f2ea] px-4 py-3 text-sm text-[#5d5148]">{message}</div>}<div className="grid items-start gap-5 xl:grid-cols-2"><form onSubmit={addCustomer} className="workbook-page rounded-md p-5 md:p-7"><div className="label-caps text-[#64743b]">New customer</div><h2 className="mt-1 font-display text-2xl font-bold">Add client and address</h2><div className="mt-5 grid gap-3 sm:grid-cols-2">{field('Name', customer.name, (value) => setCustomer((current) => ({ ...current, name: value })), 'text', true)}{field('Email', customer.email, (value) => setCustomer((current) => ({ ...current, email: value })), 'email')}{field('Phone', customer.phone, (value) => setCustomer((current) => ({ ...current, phone: value })))}{field('Service address', customer.address, (value) => setCustomer((current) => ({ ...current, address: value })), 'text', true)}{field('City', customer.city, (value) => setCustomer((current) => ({ ...current, city: value })))}{field('State', customer.region, (value) => setCustomer((current) => ({ ...current, region: value })))}{field('ZIP', customer.zip, (value) => setCustomer((current) => ({ ...current, zip: value })))}</div><button type="submit" className="action-primary mt-5">Add customer</button></form><form onSubmit={scheduleJob} className="workbook-page rounded-md p-5 md:p-7"><div className="label-caps text-[#64743b]">Direct scheduling</div><h2 className="mt-1 font-display text-2xl font-bold">Schedule a job</h2><label className="mt-5 block"><span className="label-caps">Customer</span><select required value={selectedCustomerId} onChange={(event) => setSelectedCustomerId(event.target.value)} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm"><option value="">Select existing customer</option>{customers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><div className="mt-3 grid gap-3 sm:grid-cols-2">{field('Job title', job.title, (value) => setJob((current) => ({ ...current, title: value })), 'text', true)}{field('Date', job.date, (value) => setJob((current) => ({ ...current, date: value })), 'date', true)}{field('Start time', job.start, (value) => setJob((current) => ({ ...current, start: value })), 'time', true)}{field('End time', job.end, (value) => setJob((current) => ({ ...current, end: value })), 'time', true)}</div><label className="mt-3 block"><span className="label-caps">Service type</span><select value={job.type} onChange={(event) => setJob((current) => ({ ...current, type: event.target.value as typeof current.type }))} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm"><option value="handyman">Handyman</option><option value="lawn_care">Lawn care</option><option value="landscaping">Landscaping</option><option value="construction">Contract labor</option></select></label>{field('Flat price (optional)', job.price, (value) => setJob((current) => ({ ...current, price: value })), 'number')}<button type="submit" className="action-primary mt-5" disabled={!selected}>Schedule job</button>{selected && <p className="mt-3 text-xs text-[#786e66]">Address: {selected.properties[0]?.addressLine1 || 'No address on file'}</p>}</form></div></main>;
 }
 
+function FieldWorkPanel() {
+  const [jobs, setJobs] = useState<JobListItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [feedback, setFeedback] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
+  const startJob = useStartJob();
+
+  const refreshJobs = async () => {
+    setLoading(true);
+    try {
+      const result = await getJobs();
+      setJobs(result.jobs);
+      setLoadError('');
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : 'Could not load jobs.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { void refreshJobs(); }, []);
+
+  const start = async (job: JobListItem) => {
+    setFeedback(null);
+    try {
+      await startJob.mutateAsync({ jobId: job.job.id });
+      setFeedback({ tone: 'success', text: `${job.job.jobNumber} is now in progress.` });
+      await refreshJobs();
+    } catch (error) {
+      setFeedback({ tone: 'error', text: error instanceof Error ? error.message : 'Could not start this job. Try again.' });
+    }
+  };
+
+  const eligible = jobs.filter(({ job }) => ['approved', 'scheduled'].includes(job.status.toLowerCase()));
+  return <main className="mx-auto max-w-[1600px] p-3 pb-16 md:p-7 md:pb-20">
+    <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+      <div><div className="label-caps text-[#64743b]">Field work · crew dispatch</div><h1 className="mt-2 font-display text-4xl font-bold tracking-[-0.05em] text-[#29231f] md:text-6xl">Field Work</h1><p className="mt-3 max-w-2xl text-base text-[#786e66]">Approved and scheduled jobs, ready to move from the desk to the driveway.</p></div>
+      <button data-testid="button-refresh-jobs" type="button" onClick={() => void refreshJobs()} disabled={loading} className="action-secondary"><RefreshCw size={15} className={loading ? 'animate-spin' : ''} /> Refresh jobs</button>
+    </div>
+    {feedback && <div data-testid="status-job-start-feedback" role={feedback.tone === 'error' ? 'alert' : 'status'} className={`mb-5 rounded-sm border px-4 py-3 text-sm ${feedback.tone === 'success' ? 'border-[#b9d3c1] bg-[#edf5ef] text-[#236b4a]' : 'border-[#e6b9b4] bg-[#fdf0ee] text-[#a32e29]'}`}>{feedback.text}</div>}
+    {loadError && <div data-testid="status-jobs-error" role="alert" className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-sm border border-[#e6b9b4] bg-[#fdf0ee] px-4 py-3 text-sm text-[#a32e29]"><span>Could not load field jobs: {loadError}</span><button type="button" onClick={() => void refreshJobs()} className="action-secondary">Try again</button></div>}
+    {loading ? <div aria-label="Loading jobs" className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{[0, 1, 2].map((item) => <div key={item} className="workbook-paper h-44 animate-pulse rounded-sm p-5"><div className="h-3 w-24 bg-[#e4ddd3]" /><div className="mt-5 h-5 w-2/3 bg-[#e4ddd3]" /><div className="mt-4 h-3 w-1/2 bg-[#e4ddd3]" /></div>)}</div>
+      : !loadError && jobs.length === 0 ? <div className="workbook-page workbook-grid rounded-md p-8 md:p-14"><div className="mx-auto flex min-h-[300px] max-w-2xl flex-col items-center justify-center text-center"><div className="mb-4 rounded-full border border-[#d3cbc0] bg-white/70 p-4 text-[#64743b]"><HardHat size={28} /></div><div className="label-caps text-[#64743b]">Field work · all clear</div><h2 className="mt-2 font-display text-3xl font-bold text-[#29231f]">No jobs on the board</h2><p className="mt-3 max-w-lg leading-7 text-[#786e66]">Jobs will appear here after they are scheduled or an estimate is approved internally.</p></div></div>
+      : !loadError && eligible.length === 0 ? <div className="workbook-page rounded-md p-7 text-center"><h2 className="font-display text-2xl font-bold">Nothing ready to start</h2><p className="mt-2 text-sm text-[#786e66]">There are {jobs.length} job{jobs.length === 1 ? '' : 's'} in the planner, but none are approved or scheduled yet.</p></div>
+      : <div className="grid items-start gap-3 md:grid-cols-2 xl:grid-cols-3">{eligible.map(({ job, customerName, propertyAddress }) => <article data-testid={`card-field-job-${job.id}`} key={job.id} className="workbook-paper rounded-sm border border-[#d3cbc0] p-5"><div className="flex items-start justify-between gap-3"><span className="label-caps text-[#64743b]">{job.jobNumber}</span><span className={`status-pill ${job.status.toLowerCase() === 'approved' ? 'status-olive' : 'status-yellow'}`}>{job.status.replaceAll('_', ' ')}</span></div><h2 className="mt-3 font-display text-2xl font-bold leading-tight">{job.title}</h2><p className="mt-2 text-sm font-semibold text-[#5d5148]">{customerName}</p><p className="mt-3 flex items-start gap-2 text-sm leading-6 text-[#786e66]"><MapPin size={15} className="mt-1 shrink-0 text-[#64743b]" />{propertyAddress || 'No service address recorded'}</p><div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-[#d3cbc0] pt-3 font-mono text-[10px] uppercase tracking-wider text-[#8a7e73]"><span>{job.serviceDate ? new Date(`${job.serviceDate}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Date not set'}</span><span>{job.serviceType.replaceAll('_', ' ')}</span>{job.fixedPriceCents != null && <span>{money(job.fixedPriceCents / 100)}</span>}</div><button data-testid={`button-start-job-${job.id}`} type="button" disabled={startJob.isPending} onClick={() => void start({ job, customerName, propertyAddress })} className="action-primary mt-5 w-full disabled:cursor-not-allowed disabled:opacity-55"><HardHat size={15} />{startJob.isPending ? 'Starting job…' : 'Start job'}</button></article>)}</div>}
+  </main>;
+}
+
 function OperationsPanel({ panel, companyName, logoSrc }: { panel: PanelId; companyName: string; logoSrc?: string }) {
   if (panel === 'clients') return <ClientsPanel />;
   if (panel === 'financials') return <FinancialsPanel companyName={companyName} logoSrc={logoSrc} officePhone={COMPANY_OFFICE} cellPhone={COMPANY_CELL} email={COMPANY_EMAIL} />;
+  if (panel === 'site') return <FieldWorkPanel />;
   const details: Record<Exclude<PanelId, 'bid' | 'timesheets'>, { eyebrow: string; title: string; description: string; action: string }> = {
     morning: { eyebrow: 'Today · ready for your first job', title: 'Today', description: 'Add your real visits and office follow-ups as they are booked.', action: 'Your daily schedule will appear here once you add a job.' },
     site: { eyebrow: 'Field work · no jobs yet', title: 'Field Work', description: 'Keep the field owner’s stops, progress notes, and closeout details together.', action: 'Create an estimate first, then use its job details here.' },
@@ -1096,7 +1149,29 @@ function DraftDrawer({
   );
 }
 
-export function ContractorPlanner() {
+function StaffInvitationSettings({ isOwner }: { isOwner: boolean }) {
+  const invitation = useCreateStaffInvitation();
+  const [email, setEmail] = useState('');
+  const [message, setMessage] = useState('');
+  const [isError, setIsError] = useState(false);
+  if (!isOwner) return null;
+  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setMessage('');
+    setIsError(false);
+    try {
+      const result = await invitation.mutateAsync({ data: { email: email.trim() } });
+      setMessage(`Invitation ${result.status.toLowerCase()} for ${email.trim()}.`);
+      setEmail('');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Invitation could not be sent. Try again.');
+      setIsError(true);
+    }
+  };
+  return <section className="mt-4 border-t border-[#d3cbc0] pt-4"><div className="label-caps text-[#64743b]">Owner access</div><h3 className="mt-1 font-display text-lg font-bold">Invite a staff member</h3><p className="mt-1 text-xs leading-5 text-[#786e66]">Staff can sign in after accepting their invitation. Customer access is not available.</p><form onSubmit={(event) => void submit(event)} className="mt-3"><label className="label-caps" htmlFor="staff-invite-email">Staff email</label><input id="staff-invite-email" data-testid="input-staff-invite-email" required type="email" maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" placeholder="name@example.com" /><button data-testid="button-send-staff-invitation" type="submit" disabled={invitation.isPending} className="action-primary mt-3 w-full disabled:cursor-not-allowed disabled:opacity-55">{invitation.isPending ? 'Sending invitation…' : 'Send invitation'}</button></form>{message && <p data-testid="status-staff-invitation" role={isError ? 'alert' : 'status'} className={`mt-3 rounded-sm border px-3 py-2 text-xs ${isError ? 'border-[#e6b9b4] bg-[#fdf0ee] text-[#a32e29]' : 'border-[#b9d3c1] bg-[#edf5ef] text-[#236b4a]'}`}>{message}</p>}</section>;
+}
+
+export function ContractorPlanner({ userName, isOwner, onSignOut }: { userName: string; isOwner: boolean; onSignOut: () => void }) {
   const [activePanel, setActivePanel] = useState<PanelId>('bid');
   const [mobileNav, setMobileNav] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -1111,6 +1186,7 @@ export function ContractorPlanner() {
   const [isSavingEstimate, setIsSavingEstimate] = useState(false);
   const [isSendingEstimate, setIsSendingEstimate] = useState(false);
   const [timesheets, setTimesheets] = useState<TimesheetEntry[]>(() => readStorage<TimesheetEntry[]>('contractor-planner-timesheets', INITIAL_TIMESHEETS).filter((entry) => !['time-1', 'time-2'].includes(entry.id)));
+  const health = useHealthCheck();
 
   const refreshEstimateInbox = async () => {
     const estimates = await getManagedEstimates();
@@ -1260,13 +1336,13 @@ export function ContractorPlanner() {
 
   return (
     <div className="planner-app min-h-[100dvh] text-[#29231f]">
-      <header className="sticky top-0 z-40 border-b-4 border-[#64743b] bg-[#29231f] text-[#f4eee5] shadow-xl"><div className="mx-auto max-w-[1600px] px-3 sm:px-4 md:px-8"><div className="flex items-center justify-between gap-3 py-3.5"><div className="flex min-w-0 items-center gap-3"><div className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-sm bg-[#171914] p-1">{settings.logoDataUrl ? <img src={settings.logoDataUrl} alt="" className="size-full object-contain" /> : <HardHat size={23} />}</div><div className="min-w-0"><div className="max-w-[190px] truncate font-display text-[13px] font-bold uppercase tracking-[0.04em] leading-none sm:max-w-none sm:text-base sm:tracking-[0.1em] md:text-xl md:tracking-[0.12em]">{settings.companyName}</div><div className="mt-1 hidden items-center gap-2 font-mono text-[9px] uppercase tracking-wider text-[#b9afa2] sm:flex"><span>Landscaping · Stonework · Property Maintenance</span></div></div></div><div className="flex shrink-0 items-center gap-1.5 md:gap-2.5"><div className="hidden text-right lg:block"><div className="text-xs font-bold">This week</div><div className="font-mono text-[10px] text-[#b9afa2]">OFFICE + FIELD</div></div><button data-testid="button-print-page" type="button" onClick={() => printDocument('page')} className="icon-button-dark" aria-label="Print current page" title="Print current page"><Printer size={17} /></button><button data-testid="button-settings" type="button" onClick={() => setSettingsOpen((open) => !open)} className="icon-button-dark" aria-label="Open settings"><Settings2 size={18} /></button><button data-testid="button-mobile-menu" type="button" onClick={() => setMobileNav((open) => !open)} className="icon-button-dark md:hidden" aria-label="Toggle navigation">{mobileNav ? <PanelLeftClose size={20} /> : <Menu size={20} />}</button></div></div><nav className={`${mobileNav ? 'flex' : 'hidden'} planner-scrollbar -mx-1 min-w-0 gap-1 overflow-x-auto pb-0 md:flex`}>{TABS.map((tab) => { const Icon = tab.icon; return <button data-testid={`button-tab-${tab.id}`} type="button" key={tab.id} onClick={() => { setActivePanel(tab.id); setMobileNav(false); }} className={`flex shrink-0 items-center gap-1.5 rounded-t-md border-x-2 border-t-2 px-2.5 py-2.5 text-[11px] font-bold tracking-wide transition-colors sm:gap-2 sm:px-3 sm:text-xs lg:px-3.5 ${activePanel === tab.id ? 'border-[#29231f] bg-[#f4eee5] text-[#29231f]' : 'border-transparent bg-[#39322c] text-[#b9afa2] hover:bg-[#494037] hover:text-[#f4eee5]'}`}><Icon size={15} className={activePanel === tab.id ? 'text-[#64743b]' : ''} />{tab.label}</button>; })}</nav></div></header>
+      <header className="sticky top-0 z-40 border-b-4 border-[#64743b] bg-[#29231f] text-[#f4eee5] shadow-xl"><div className="mx-auto max-w-[1600px] px-3 sm:px-4 md:px-8"><div className="flex items-center justify-between gap-3 py-3.5"><div className="flex min-w-0 items-center gap-3"><div className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-sm bg-[#171914] p-1">{settings.logoDataUrl ? <img src={settings.logoDataUrl} alt="" className="size-full object-contain" /> : <HardHat size={23} />}</div><div className="min-w-0"><div className="max-w-[190px] truncate font-display text-[13px] font-bold uppercase tracking-[0.04em] leading-none sm:max-w-none sm:text-base sm:tracking-[0.1em] md:text-xl md:tracking-[0.12em]">{settings.companyName}</div><div className="mt-1 hidden items-center gap-2 font-mono text-[9px] uppercase tracking-wider text-[#b9afa2] sm:flex"><span>Landscaping · Stonework · Property Maintenance</span></div></div></div><div className="flex min-w-0 items-center gap-1.5 md:gap-2.5"><span data-testid="status-api-reachability" role="status" className="hidden items-center gap-1.5 rounded-sm border border-white/10 px-2 py-1 font-mono text-[9px] uppercase tracking-wide text-[#d9d0c6] sm:flex"><span className={`size-1.5 rounded-full ${health.isError ? 'bg-[#d9786d]' : health.isSuccess ? 'bg-[#a9c47a]' : 'bg-[#d6b468]'}`} />{health.isError ? 'API offline' : health.isSuccess ? 'API connected' : 'Checking API'}</span><div className="hidden max-w-32 truncate text-right sm:block"><div data-testid="text-staff-identity" className="text-xs font-bold">{userName}</div><div className="font-mono text-[9px] text-[#b9afa2]">{isOwner ? 'OWNER' : 'STAFF'} · SOLO STONE</div></div><span data-testid="text-staff-identity-mobile" className="max-w-[76px] truncate text-right text-[10px] font-semibold sm:hidden">{userName}</span><button data-testid="button-sign-out" type="button" onClick={onSignOut} className="icon-button-dark" aria-label="Sign out" title="Sign out"><LogOut size={16} /></button><button data-testid="button-print-page" type="button" onClick={() => printDocument('page')} className="icon-button-dark" aria-label="Print current page" title="Print current page"><Printer size={17} /></button><button data-testid="button-settings" type="button" onClick={() => setSettingsOpen((open) => !open)} className="icon-button-dark" aria-label="Open settings"><Settings2 size={18} /></button><button data-testid="button-mobile-menu" type="button" onClick={() => setMobileNav((open) => !open)} className="icon-button-dark md:hidden" aria-label="Toggle navigation">{mobileNav ? <PanelLeftClose size={20} /> : <Menu size={20} />}</button></div></div><nav className={`${mobileNav ? 'flex' : 'hidden'} planner-scrollbar -mx-1 min-w-0 gap-1 overflow-x-auto pb-0 md:flex`}>{TABS.map((tab) => { const Icon = tab.icon; return <button data-testid={`button-tab-${tab.id}`} type="button" key={tab.id} onClick={() => { setActivePanel(tab.id); setMobileNav(false); }} className={`flex shrink-0 items-center gap-1.5 rounded-t-md border-x-2 border-t-2 px-2.5 py-2.5 text-[11px] font-bold tracking-wide transition-colors sm:gap-2 sm:px-3 sm:text-xs lg:px-3.5 ${activePanel === tab.id ? 'border-[#29231f] bg-[#f4eee5] text-[#29231f]' : 'border-transparent bg-[#39322c] text-[#b9afa2] hover:bg-[#494037] hover:text-[#f4eee5]'}`}><Icon size={15} className={activePanel === tab.id ? 'text-[#64743b]' : ''} />{tab.label}</button>; })}</nav></div></header>
 
       {estimateError && <div data-testid="status-estimate-server-error" role="alert" className="mx-auto mt-3 w-[min(1544px,calc(100%-1.5rem))] rounded-sm border border-[#e4c98b] bg-[#fff8e7] px-4 py-3 text-sm text-[#6f4d0b]"><strong>Estimate sync needs attention.</strong> {estimateError} Saved estimates will be available once the app server can reach Field Command.</div>}
       {activePanel === 'bid' ? <main className="print-estimate mx-auto flex w-full max-w-[1600px] justify-center p-3 pb-16 md:p-7 md:pb-20"><div className="grid w-full grid-cols-1 items-start gap-2 rounded-xl bg-[#29231f] p-2 shadow-2xl ring-1 ring-[#1f1b18] md:p-3 xl:grid-cols-2 xl:gap-3"><BidBuilder draft={draft} setDraft={setDraft} selectedCategory={selectedCategory} setSelectedCategory={setSelectedCategory} /><EstimateSummary draft={draft} settings={settings} setDraft={setDraft} onSave={() => void saveDraft()} onEmail={() => void emailEstimate()} onPrintEstimate={() => printDocument('estimate')} onDownloadEstimate={() => void downloadEstimate()} onDownloadAgreement={() => void downloadAgreement()} onOpenDrafts={() => setDraftDrawer(true)} isSaving={isSavingEstimate} isSending={isSendingEstimate} /></div></main> : activePanel === 'timesheets' ? <TimesheetsPanel entries={timesheets} setEntries={setTimesheets} jobs={jobs} companyName={settings.companyName} logoSrc={settings.logoDataUrl} onPrint={() => printDocument('timesheets')} onDownload={downloadTimesheets} /> : <OperationsPanel panel={activePanel} companyName={settings.companyName} logoSrc={settings.logoDataUrl} />}
       {activePanel === 'bid' && <div className="customer-estimate-only" dangerouslySetInnerHTML={{ __html: estimateDocumentMarkup(draft, settings) }} />}
 
-      {settingsOpen && <div className="fixed right-4 top-[74px] z-50 w-[min(340px,calc(100vw-2rem))] rounded-sm border border-[#554a40] bg-[#f4eee5] p-4 shadow-2xl"><div className="flex items-center justify-between"><div><div className="label-caps text-[#64743b]">Personalization</div><h2 className="font-display text-lg font-bold">Desk details</h2></div><button data-testid="button-close-settings" type="button" onClick={() => setSettingsOpen(false)} className="icon-button"><X size={16} /></button></div><label className="mt-4 block"><span className="label-caps">Company name</span><input data-testid="input-company-name" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.companyName} onChange={(event) => setSettings((current) => ({ ...current, companyName: event.target.value }))} /></label><label className="mt-3 block"><span className="label-caps">Estimator initials</span><input data-testid="input-estimator-name" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.estimatorName} onChange={(event) => setSettings((current) => ({ ...current, estimatorName: event.target.value }))} /></label><label className="mt-3 block"><span className="label-caps">Default overhead</span><select data-testid="select-default-overhead" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.defaultOverhead} onChange={(event) => setSettings((current) => ({ ...current, defaultOverhead: Number(event.target.value) }))}>{[10, 15, 18, 22, 25].map((value) => <option key={value} value={value}>{value}%</option>)}</select></label><div className="mt-4 border-t border-[#d3cbc0] pt-3"><span className="label-caps">Company logo</span><div className="mt-2 flex items-center gap-3">{settings.logoDataUrl ? <img src={settings.logoDataUrl} alt="Current company logo" className="size-12 rounded-sm border border-[#d3cbc0] bg-white object-contain p-1" /> : <div className="flex size-12 items-center justify-center rounded-sm border border-dashed border-[#b9afa2] text-[#a39990]"><Plus size={18} /></div>}<label className="action-secondary flex-1 cursor-pointer justify-center"><Upload size={14} /> {settings.logoDataUrl ? 'Replace logo' : 'Add logo'}<input data-testid="input-company-logo" type="file" accept="image/png,image/jpeg,image/svg+xml,image/webp" onChange={handleLogoUpload} className="sr-only" /></label></div>{settings.logoDataUrl && <button data-testid="button-remove-logo" type="button" onClick={() => setSettings((current) => ({ ...current, logoDataUrl: '' }))} className="mt-2 text-xs font-bold text-[#a32e29] hover:underline">Remove logo</button>}</div><div className="mt-4 border-t border-[#d3cbc0] pt-3 font-mono text-[10px] uppercase tracking-wider text-[#8e8176]">Personalization saved locally in this browser</div></div>}
+      {settingsOpen && <div className="fixed right-4 top-[74px] z-50 max-h-[calc(100dvh-90px)] w-[min(340px,calc(100vw-2rem))] overflow-y-auto rounded-sm border border-[#554a40] bg-[#f4eee5] p-4 shadow-2xl"><div className="flex items-center justify-between"><div><div className="label-caps text-[#64743b]">Personalization</div><h2 className="font-display text-lg font-bold">Desk details</h2></div><button data-testid="button-close-settings" type="button" onClick={() => setSettingsOpen(false)} className="icon-button"><X size={16} /></button></div><label className="mt-4 block"><span className="label-caps">Company name</span><input data-testid="input-company-name" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.companyName} onChange={(event) => setSettings((current) => ({ ...current, companyName: event.target.value }))} /></label><label className="mt-3 block"><span className="label-caps">Estimator initials</span><input data-testid="input-estimator-name" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.estimatorName} onChange={(event) => setSettings((current) => ({ ...current, estimatorName: event.target.value }))} /></label><label className="mt-3 block"><span className="label-caps">Default overhead</span><select data-testid="select-default-overhead" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.defaultOverhead} onChange={(event) => setSettings((current) => ({ ...current, defaultOverhead: Number(event.target.value) }))}>{[10, 15, 18, 22, 25].map((value) => <option key={value} value={value}>{value}%</option>)}</select></label><div className="mt-4 border-t border-[#d3cbc0] pt-3"><span className="label-caps">Company logo</span><div className="mt-2 flex items-center gap-3">{settings.logoDataUrl ? <img src={settings.logoDataUrl} alt="Current company logo" className="size-12 rounded-sm border border-[#d3cbc0] bg-white object-contain p-1" /> : <div className="flex size-12 items-center justify-center rounded-sm border border-dashed border-[#b9afa2] text-[#a39990]"><Plus size={18} /></div>}<label className="action-secondary flex-1 cursor-pointer justify-center"><Upload size={14} /> {settings.logoDataUrl ? 'Replace logo' : 'Add logo'}<input data-testid="input-company-logo" type="file" accept="image/png,image/jpeg,image/svg+xml,image/webp" onChange={handleLogoUpload} className="sr-only" /></label></div>{settings.logoDataUrl && <button data-testid="button-remove-logo" type="button" onClick={() => setSettings((current) => ({ ...current, logoDataUrl: '' }))} className="mt-2 text-xs font-bold text-[#a32e29] hover:underline">Remove logo</button>}</div><StaffInvitationSettings isOwner={isOwner} /><div className="mt-4 border-t border-[#d3cbc0] pt-3 font-mono text-[10px] uppercase tracking-wider text-[#8e8176]">Personalization saved locally in this browser</div></div>}
       {draftDrawer && <DraftDrawer estimates={managedEstimates} currentId={draft.estimateId ?? ''} isLoading={isEstimateLoading} error={estimateError} onClose={() => setDraftDrawer(false)} onOpen={(estimateId) => void openEstimate(estimateId)} onNew={newEstimate} onApprove={approveEstimate} />}
       {toast && <div data-testid="status-toast" role="status" className="fixed bottom-5 left-1/2 z-[60] -translate-x-1/2 rounded-sm bg-[#29231f] px-4 py-3 font-mono text-xs font-bold text-[#f4eee5] shadow-xl">{toast}</div>}
     </div>

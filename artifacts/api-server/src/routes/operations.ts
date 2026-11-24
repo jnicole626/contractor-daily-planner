@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { Router, type IRouter, type Request, type Response } from "express";
 import { z } from "zod/v4";
+import { requireStaffAccess } from "../middlewares/staffAuth";
 import {
   changeOrders,
   customers,
@@ -23,6 +24,7 @@ import {
 } from "@workspace/db";
 
 const router: IRouter = Router();
+router.use(requireStaffAccess);
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const imageContentTypes = ["image/jpeg", "image/png", "image/webp"] as const;
 const idSchema = z.string().uuid();
@@ -258,7 +260,10 @@ router.post("/customers", async (req, res) => {
       }).returning();
       return { customer, property };
     });
-    return res.status(201).json(result);
+    return res.status(201).json({
+      customer: { ...result.customer, properties: [result.property] },
+      property: result.property,
+    });
   } catch (error) {
     return handleError(req, res, error, "Could not create customer.");
   }
@@ -486,7 +491,8 @@ router.post("/jobs/:jobId/start", async (req, res) => {
   try {
     const job = await db.transaction(async (tx) => {
       const [updated] = await tx.update(jobs).set({ status: "in_progress" })
-        .where(and(eq(jobs.id, jobId), inArray(jobs.status, ["approved", "scheduled"]))).returning();
+        .where(and(eq(jobs.id, jobId), inArray(jobs.status, ["approved", "scheduled"])))
+        .returning({ id: jobs.id, status: jobs.status });
       if (!updated) throw new RouteError(409, "Only approved or scheduled jobs can be started.");
       return updated;
     });

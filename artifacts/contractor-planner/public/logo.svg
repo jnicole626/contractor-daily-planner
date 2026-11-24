@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 110" role="img" aria-labelledby="title">
+  <title id="title">Solo Stone Services</title>
+  <rect width="320" height="110" rx="4" fill="#29231f"/>
+  <path d="M26 66 160 18l134 48" fill="none" stroke="#9aaa6b" stroke-width="5"/>
+  <path d="M58 64V43l35-13 35 13v21M192 64V43l35-13 35 13v21" fill="none" stroke="#f4eee5" stroke-width="3"/>
+  <text x="160" y="82" text-anchor="middle" fill="#f4eee5" font-family="DM Sans, sans-serif" font-size="22" font-weight="700" letter-spacing="2">SOLO STONE</text>
+  <text x="160" y="99" text-anchor="middle" fill="#a9b478" font-family="DM Mono, monospace" font-size="10" letter-spacing="5">SERVICES</text>
+</svg>

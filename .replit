@@ -1,4 +1,4 @@
-modules = ["nodejs-24"]
+modules = ["nodejs-24", "postgresql-16"]
 
 [deployment]
 router = "application"
@@ -21,3 +21,11 @@ timeoutMs = 20000
 
 [objectStorage]
 defaultBucketID = "replit-objstore-00b62520-15e5-4504-9465-849a85586c3c"
+
+[userenv]
+
+[userenv.development]
+CLERK_OWNER_EMAIL = "jennsmith9221@gmail.com"
+
+[nix]
+channel = "stable-25_05"

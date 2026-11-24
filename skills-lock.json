@@ -1,0 +1,45 @@
+{
+  "version": 2,
+  "skills": {
+    "agent-tools": {
+      "source": "inference-sh/skills",
+      "ref": "eb2684c319ff3ff8164a21c1a6e690616ad8548e",
+      "commit": "eb2684c319ff3ff8164a21c1a6e690616ad8548e",
+      "sourceType": "github",
+      "skillPath": "skills/agent-tools/SKILL.md",
+      "computedHash": "bccfabf06b4e1237faeb6b5fbcaac4102314c6b685ae6245649c8f70ba2f9cd9"
+    },
+    "pdf": {
+      "source": "anthropics/skills",
+      "ref": "1ed29a03dc852d30fa6ef2ca53a67dc2c2c2c563",
+      "commit": "1ed29a03dc852d30fa6ef2ca53a67dc2c2c2c563",
+      "sourceType": "github",
+      "skillPath": "skills/pdf/SKILL.md",
+      "computedHash": "8da60dcc59ddbd4d2057f217416a6cf5c8b1e17ed671548d25ace5846afbab7b"
+    },
+    "supabase-postgres-best-practices": {
+      "source": "supabase/agent-skills",
+      "ref": "9b236f3ebd65d76a2c570f19931353da9c858d5a",
+      "commit": "9b236f3ebd65d76a2c570f19931353da9c858d5a",
+      "sourceType": "github",
+      "skillPath": "skills/supabase-postgres-best-practices/SKILL.md",
+      "computedHash": "55f198f8e14342f3fbfee2c8d89f4214ae8eabf87065704c17894555286e6419"
+    },
+    "ui-ux-pro-max": {
+      "source": "nextlevelbuilder/ui-ux-pro-max-skill",
+      "ref": "6623f12b4058d09618c89cffb2de59a47c45f999",
+      "commit": "6623f12b4058d09618c89cffb2de59a47c45f999",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/ui-ux-pro-max/SKILL.md",
+      "computedHash": "c132fd8f23aabb392eab0fb1d378bbfe0fefb8fb48c67e18ee52c48607ae04cd"
+    },
+    "vercel-react-best-practices": {
+      "source": "vercel-labs/agent-skills",
+      "ref": "e23951b8cad2f4b1e7e176c5731127c1263fe86f",
+      "commit": "e23951b8cad2f4b1e7e176c5731127c1263fe86f",
+      "sourceType": "github",
+      "skillPath": "skills/react-best-practices/SKILL.md",
+      "computedHash": "92f4779a7b8c4a2758bee4c4c036ae05073afcf79642e75607ff3bbb857a28bc"
+    }
+  }
+}
