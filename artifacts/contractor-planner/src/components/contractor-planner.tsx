@@ -11,7 +11,6 @@ import {
   Clock3,
   ClipboardCheck,
   CloudRain,
-  CloudSun,
   DollarSign,
   Download,
   FileSpreadsheet,
@@ -60,8 +59,10 @@ import {
   type SavedEstimate,
   type EstimateVersionStatus,
 } from '@/lib/estimate-actions';
-import { createCustomer, createDirectJob, getCustomers, getJobs, type CustomerRecord, type JobListItem } from '@/lib/operations-actions';
+import { createCustomer, createDirectJob, getCustomers, getJobs, scheduleApprovedJob, type CustomerRecord, type JobListItem, type JobRecord } from '@/lib/operations-actions';
 import { FinancialsPanel } from './financials-panel';
+import { ScheduleApprovalDialog, SchedulesPanel, type SchedulePrompt } from './schedules-panel';
+import { addCountyLineJobToGoogleCalendar, useGoogleCalendar } from '@/lib/google-calendar';
 
 type BidCategory = 'Handyman' | 'Lawn Care' | 'Landscape' | 'Hauling' | 'Cleaning' | 'Packages' | 'Add-ons';
 type BidStatus = EstimateVersionStatus;
@@ -223,7 +224,7 @@ const LIBRARY: Record<BidCategory, { service: string; unit: string; rate: number
 const TABS: { id: PanelId; label: string; icon: typeof Calculator }[] = [
   { id: 'bid', label: 'Estimates', icon: Calculator },
   { id: 'timesheets', label: 'Timesheets', icon: Clock3 },
-  { id: 'morning', label: 'Today', icon: CloudSun },
+  { id: 'morning', label: 'SCHEDULES', icon: CalendarDays },
   { id: 'site', label: 'Field Work', icon: HardHat },
   { id: 'materials', label: 'Materials', icon: BriefcaseBusiness },
   { id: 'financials', label: 'Money', icon: Receipt },
@@ -394,7 +395,7 @@ function buildEstimatePayload(draft: BidDraft, requireEmail = false): FixedPrice
     depositType: 'none',
     depositValue: null,
     paymentTerms: '',
-    scheduleTerms: '',
+    scheduleTerms: draft.startDate ? 'Requested start date: ' + draft.startDate : '',
     expirationDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
   };
 }
@@ -428,7 +429,7 @@ function savedEstimateToDraft(saved: SavedEstimate, updatedAt = new Date().toISO
     address: saved.draft.propertyAddress,
     contact: '',
     siteType: 'Single-family home',
-    startDate: '',
+    startDate: saved.draft.scheduleTerms.match(/Requested start date:\s*(\d{4}-\d{2}-\d{2})/)?.[1] ?? '',
     crewTechs: 1,
     crewDays: 1,
     scope: saved.draft.scopeSummary,
@@ -848,12 +849,13 @@ function FieldWorkPanel() {
   </main>;
 }
 
-function OperationsPanel({ panel, companyName, logoSrc }: { panel: PanelId; companyName: string; logoSrc?: string }) {
+function OperationsPanel({ panel, companyName, logoSrc, googleConnected, googleStatus, googleEventIds, onConnectGoogle, onAddGoogleEvent }: { panel: PanelId; companyName: string; logoSrc?: string; googleConnected: boolean; googleStatus: string; googleEventIds: Record<string, string>; onConnectGoogle: () => void; onAddGoogleEvent: (job: JobRecord) => void }) {
+  if (panel === 'morning') return <SchedulesPanel companyName={companyName} googleConnected={googleConnected} googleStatus={googleStatus} googleEventIds={googleEventIds} onConnectGoogle={onConnectGoogle} onAddGoogleEvent={onAddGoogleEvent} />;
   if (panel === 'clients') return <ClientsPanel />;
   if (panel === 'financials') return <FinancialsPanel companyName={companyName} logoSrc={logoSrc} officePhone={COMPANY_OFFICE} cellPhone={COMPANY_CELL} email={COMPANY_EMAIL} />;
   if (panel === 'site') return <FieldWorkPanel />;
   const details: Record<Exclude<PanelId, 'bid' | 'timesheets'>, { eyebrow: string; title: string; description: string; action: string }> = {
-    morning: { eyebrow: 'Today · ready for your first job', title: 'Today', description: 'Add your real visits and office follow-ups as they are booked.', action: 'Your daily schedule will appear here once you add a job.' },
+    morning: { eyebrow: 'Schedules · ready for your first job', title: 'Schedules', description: 'Book and view upcoming jobs on your calendar.', action: 'Approved jobs will appear here after you schedule them.' },
     site: { eyebrow: 'Field work · no jobs yet', title: 'Field Work', description: 'Keep the field owner’s stops, progress notes, and closeout details together.', action: 'Create an estimate first, then use its job details here.' },
     materials: { eyebrow: 'Materials · no items yet', title: 'Materials', description: 'Track customer-approved materials, pickups, receipts, and disposal for real jobs.', action: 'Materials will appear here when you add them to a job.' },
     financials: { eyebrow: 'Money · no activity yet', title: 'Money', description: 'Keep estimate totals, expenses, invoices, and payments tied to actual work.', action: 'Financial activity will appear here after you save an estimate.' },
@@ -1255,6 +1257,9 @@ export function ContractorPlanner({ userName, isOwner, onSignOut }: { userName: 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [draftDrawer, setDraftDrawer] = useState(false);
   const [toast, setToast] = useState('');
+  const [schedulePrompt, setSchedulePrompt] = useState<SchedulePrompt | null>(null);
+  const googleCalendar = useGoogleCalendar();
+  const [googleEventIds, setGoogleEventIds] = useState<Record<string, string>>(() => readStorage('contractor-planner-google-events', {}));
   const [settings, setSettings] = useState<PlannerSettings>(readPlannerSettings);
   const [selectedCategory, setSelectedCategory] = useState<BidCategory>(() => readStorage('contractor-planner-category', 'Handyman'));
   const [draft, setDraft] = useState<BidDraft>(() => createBlankDraft(INITIAL_SETTINGS.defaultOverhead));
@@ -1302,7 +1307,43 @@ export function ContractorPlanner({ userName, isOwner, onSignOut }: { userName: 
   useEffect(() => { window.localStorage.setItem('contractor-planner-settings', JSON.stringify(settings)); }, [settings]);
   useEffect(() => { window.localStorage.setItem('contractor-planner-category', JSON.stringify(selectedCategory)); }, [selectedCategory]);
   useEffect(() => { window.localStorage.setItem('contractor-planner-timesheets', JSON.stringify(timesheets)); }, [timesheets]);
+  useEffect(() => { window.localStorage.setItem('contractor-planner-google-events', JSON.stringify(googleEventIds)); }, [googleEventIds]);
   useEffect(() => { if (!toast) return; const timer = window.setTimeout(() => setToast(''), 4200); return () => window.clearTimeout(timer); }, [toast]);
+
+  const addJobToGoogleCalendar = async (job: JobRecord) => {
+    if (!googleCalendar.accessToken) { setToast('Connect Google Calendar first, then add this job.'); return; }
+    if (!job.serviceDate) { setToast('Set a schedule date before adding this job to Google Calendar.'); return; }
+    try {
+      const eventId = await addCountyLineJobToGoogleCalendar(googleCalendar.accessToken, job.serviceDate);
+      if (eventId) setGoogleEventIds((current) => ({ ...current, [job.id]: eventId }));
+      setToast('Job added to Google Calendar.');
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : 'Google Calendar could not save this job.');
+    }
+  };
+
+  const scheduleApprovedJobForDate = async (date: string) => {
+    if (!schedulePrompt) return;
+    const prompt = schedulePrompt;
+    try {
+      await scheduleApprovedJob(prompt.jobId, date);
+      setSchedulePrompt(null);
+      setActivePanel('morning');
+      if (googleCalendar.accessToken) {
+        try {
+          const eventId = await addCountyLineJobToGoogleCalendar(googleCalendar.accessToken, date);
+          if (eventId) setGoogleEventIds((current) => ({ ...current, [prompt.jobId]: eventId }));
+          setToast('Job scheduled and added to Google Calendar.');
+        } catch {
+          setToast('Job is scheduled in Schedules. Google Calendar could not add it; reconnect and try again.');
+        }
+      } else {
+        setToast('Job scheduled. Connect Google Calendar in Schedules to add it there.');
+      }
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : 'The approved job could not be scheduled.');
+    }
+  };
 
   const persistDraft = async (requireEmail = false) => {
     if (draft.status === 'accepted') throw new Error('This accepted estimate is locked. Use a fixed-price change order for additional work.');
@@ -1360,10 +1401,21 @@ export function ContractorPlanner({ userName, isOwner, onSignOut }: { userName: 
 
   const approveEstimate = async (estimateId: string) => {
     try {
+      let saved: SavedEstimate | null = null;
+      try { saved = await getSavedEstimate(estimateId); } catch { /* Approval can still be recorded if the draft cannot be reloaded. */ }
       const result = await approveEstimateInternally(estimateId, settings.estimatorName || 'Office approval');
       await refreshEstimateInbox();
       if (draft.estimateId === estimateId) setDraft((current) => ({ ...current, status: 'accepted', updatedAt: new Date().toISOString() }));
-      setToast(result.alreadyApproved ? `${result.estimateNumber} is already approved` : `${result.estimateNumber} approved — job ready for scheduling`);
+      setToast(result.alreadyApproved ? `${result.estimateNumber} is already approved` : `${result.estimateNumber} approved — choose a schedule date`);
+      if (!result.alreadyApproved) {
+        setDraftDrawer(false);
+        setSchedulePrompt({
+          jobId: result.jobId,
+          estimateNumber: result.estimateNumber,
+          jobTitle: saved?.draft.jobTitle ?? result.estimateNumber,
+          targetDate: saved?.draft.scheduleTerms.match(/Requested start date:\s*(\d{4}-\d{2}-\d{2})/)?.[1] ?? '',
+        });
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not record approval for this estimate.';
       setEstimateError(`Could not record estimate approval: ${message}`);
@@ -1417,8 +1469,9 @@ export function ContractorPlanner({ userName, isOwner, onSignOut }: { userName: 
       <header className="sticky top-0 z-40 border-b-4 border-[#64743b] bg-[#29231f] text-[#f4eee5] shadow-xl"><div className="mx-auto max-w-[1600px] px-3 sm:px-4 md:px-8"><div className="flex items-center justify-between gap-3 py-3.5"><div className="flex min-w-0 items-center gap-3"><div className="flex h-12 w-20 shrink-0 items-center justify-center overflow-hidden rounded-sm bg-white p-0.5">{settings.logoDataUrl ? <img src={settings.logoDataUrl} alt={`${settings.companyName} logo`} className="size-full object-contain" /> : <HardHat size={23} />}</div><div className="min-w-0"><div className="max-w-[190px] truncate font-display text-[13px] font-bold uppercase tracking-[0.04em] leading-none sm:max-w-none sm:text-base sm:tracking-[0.1em] md:text-xl md:tracking-[0.12em]">{settings.companyName}</div></div></div><div className="flex min-w-0 items-center gap-1.5 md:gap-2.5"><span data-testid="status-api-reachability" role="status" className="hidden items-center gap-1.5 rounded-sm border border-white/10 px-2 py-1 font-mono text-[9px] uppercase tracking-wide text-[#d9d0c6] sm:flex"><span className={`size-1.5 rounded-full ${health.isError ? 'bg-[#d9786d]' : health.isSuccess ? 'bg-[#a9c47a]' : 'bg-[#d6b468]'}`} />{health.isError ? 'API offline' : health.isSuccess ? 'API connected' : 'Checking API'}</span><div className="hidden max-w-32 truncate text-right sm:block"><div data-testid="text-staff-identity" className="text-xs font-bold">{userName}</div><div className="font-mono text-[9px] text-[#b9afa2]">{isOwner ? 'OWNER' : 'STAFF'} · {settings.companyName.split(' ')[0].toUpperCase()}</div></div><span data-testid="text-staff-identity-mobile" className="max-w-[76px] truncate text-right text-[10px] font-semibold sm:hidden">{userName}</span><button data-testid="button-sign-out" type="button" onClick={onSignOut} className="icon-button-dark" aria-label="Sign out" title="Sign out"><LogOut size={16} /></button><button data-testid="button-print-page" type="button" onClick={() => printDocument('page')} className="icon-button-dark" aria-label="Print current page" title="Print current page"><Printer size={17} /></button><button data-testid="button-settings" type="button" onClick={() => setSettingsOpen((open) => !open)} className="icon-button-dark" aria-label="Open settings"><Settings2 size={18} /></button><button data-testid="button-mobile-menu" type="button" onClick={() => setMobileNav((open) => !open)} className="icon-button-dark md:hidden" aria-label="Toggle navigation">{mobileNav ? <PanelLeftClose size={20} /> : <Menu size={20} />}</button></div></div><nav className={`${mobileNav ? 'flex' : 'hidden'} planner-scrollbar -mx-1 min-w-0 gap-1 overflow-x-auto pb-0 md:flex`}>{TABS.map((tab) => { const Icon = tab.icon; return <button data-testid={`button-tab-${tab.id}`} type="button" key={tab.id} onClick={() => { setActivePanel(tab.id); setMobileNav(false); }} className={`flex shrink-0 items-center gap-1.5 rounded-t-md border-x-2 border-t-2 px-2.5 py-2.5 text-[11px] font-bold tracking-wide transition-colors sm:gap-2 sm:px-3 sm:text-xs lg:px-3.5 ${activePanel === tab.id ? 'border-[#29231f] bg-[#f4eee5] text-[#29231f]' : 'border-transparent bg-[#39322c] text-[#b9afa2] hover:bg-[#494037] hover:text-[#f4eee5]'}`}><Icon size={15} className={activePanel === tab.id ? 'text-[#64743b]' : ''} />{tab.label}</button>; })}</nav></div></header>
 
       {estimateError && <div data-testid="status-estimate-server-error" role="alert" className="mx-auto mt-3 w-[min(1544px,calc(100%-1.5rem))] rounded-sm border border-[#e4c98b] bg-[#fff8e7] px-4 py-3 text-sm text-[#6f4d0b]"><strong>Estimate sync needs attention.</strong> {estimateError} Saved estimates will be available once the app server can reach Field Command.</div>}
-      {activePanel === 'bid' ? <main className="print-estimate mx-auto flex w-full max-w-[1600px] justify-center p-3 pb-16 md:p-7 md:pb-20"><div className="grid w-full grid-cols-1 items-start gap-2 rounded-xl bg-[#29231f] p-2 shadow-2xl ring-1 ring-[#1f1b18] md:p-3 xl:grid-cols-2 xl:gap-3"><BidBuilder draft={draft} setDraft={setDraft} selectedCategory={selectedCategory} setSelectedCategory={setSelectedCategory} /><EstimateSummary draft={draft} settings={settings} setDraft={setDraft} onSave={() => void saveDraft()} onEmail={() => void emailEstimate()} onPrintEstimate={() => printDocument('estimate')} onDownloadEstimate={() => void downloadEstimate()} onDownloadAgreement={() => void downloadAgreement()} onOpenDrafts={() => setDraftDrawer(true)} isSaving={isSavingEstimate} isSending={isSendingEstimate} /></div></main> : activePanel === 'timesheets' ? <TimesheetsPanel entries={timesheets} setEntries={setTimesheets} jobs={jobs} companyName={settings.companyName} logoSrc={settings.logoDataUrl} onPrint={() => printDocument('timesheets')} onDownload={downloadTimesheets} /> : <OperationsPanel panel={activePanel} companyName={settings.companyName} logoSrc={settings.logoDataUrl} />}
+      {activePanel === 'bid' ? <main className="print-estimate mx-auto flex w-full max-w-[1600px] justify-center p-3 pb-16 md:p-7 md:pb-20"><div className="grid w-full grid-cols-1 items-start gap-2 rounded-xl bg-[#29231f] p-2 shadow-2xl ring-1 ring-[#1f1b18] md:p-3 xl:grid-cols-2 xl:gap-3"><BidBuilder draft={draft} setDraft={setDraft} selectedCategory={selectedCategory} setSelectedCategory={setSelectedCategory} /><EstimateSummary draft={draft} settings={settings} setDraft={setDraft} onSave={() => void saveDraft()} onEmail={() => void emailEstimate()} onPrintEstimate={() => printDocument('estimate')} onDownloadEstimate={() => void downloadEstimate()} onDownloadAgreement={() => void downloadAgreement()} onOpenDrafts={() => setDraftDrawer(true)} isSaving={isSavingEstimate} isSending={isSendingEstimate} /></div></main> : activePanel === 'timesheets' ? <TimesheetsPanel entries={timesheets} setEntries={setTimesheets} jobs={jobs} companyName={settings.companyName} logoSrc={settings.logoDataUrl} onPrint={() => printDocument('timesheets')} onDownload={downloadTimesheets} /> : <OperationsPanel panel={activePanel} companyName={settings.companyName} logoSrc={settings.logoDataUrl} googleConnected={googleCalendar.connected} googleStatus={googleCalendar.status} googleEventIds={googleEventIds} onConnectGoogle={() => void googleCalendar.connect()} onAddGoogleEvent={(job) => void addJobToGoogleCalendar(job)} />}
       {activePanel === 'bid' && <div className="customer-estimate-only" dangerouslySetInnerHTML={{ __html: estimateDocumentMarkup(draft, settings) }} />}
+      {schedulePrompt && <ScheduleApprovalDialog prompt={schedulePrompt} onClose={() => setSchedulePrompt(null)} onSchedule={(date) => void scheduleApprovedJobForDate(date)} />}
 
       {settingsOpen && <div className="fixed right-4 top-[74px] z-50 max-h-[calc(100dvh-90px)] w-[min(340px,calc(100vw-2rem))] overflow-y-auto rounded-sm border border-[#554a40] bg-[#f4eee5] p-4 shadow-2xl"><div className="flex items-center justify-between"><div><div className="label-caps text-[#64743b]">Personalization</div><h2 className="font-display text-lg font-bold">Desk details</h2></div><button data-testid="button-close-settings" type="button" onClick={() => setSettingsOpen(false)} className="icon-button"><X size={16} /></button></div><label className="mt-4 block"><span className="label-caps">Company name</span><input data-testid="input-company-name" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.companyName} onChange={(event) => setSettings((current) => ({ ...current, companyName: event.target.value }))} /></label><label className="mt-3 block"><span className="label-caps">Estimator initials</span><input data-testid="input-estimator-name" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.estimatorName} onChange={(event) => setSettings((current) => ({ ...current, estimatorName: event.target.value }))} /></label><label className="mt-3 block"><span className="label-caps">Default overhead</span><select data-testid="select-default-overhead" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.defaultOverhead} onChange={(event) => setSettings((current) => ({ ...current, defaultOverhead: Number(event.target.value) }))}>{[10, 15, 18, 22, 25].map((value) => <option key={value} value={value}>{value}%</option>)}</select></label><div className="mt-4 border-t border-[#d3cbc0] pt-3"><span className="label-caps">Company logo</span><div className="mt-2 flex items-center gap-3">{settings.logoDataUrl ? <img src={settings.logoDataUrl} alt="Current company logo" className="size-12 rounded-sm border border-[#d3cbc0] bg-white object-contain p-1" /> : <div className="flex size-12 items-center justify-center rounded-sm border border-dashed border-[#b9afa2] text-[#a39990]"><Plus size={18} /></div>}<label className="action-secondary flex-1 cursor-pointer justify-center"><Upload size={14} /> {settings.logoDataUrl ? 'Replace logo' : 'Add logo'}<input data-testid="input-company-logo" type="file" accept="image/png,image/jpeg,image/svg+xml,image/webp" onChange={handleLogoUpload} className="sr-only" /></label></div>{settings.logoDataUrl && <button data-testid="button-remove-logo" type="button" onClick={() => setSettings((current) => ({ ...current, logoDataUrl: '' }))} className="mt-2 text-xs font-bold text-[#a32e29] hover:underline">Remove logo</button>}</div><StaffInvitationSettings isOwner={isOwner} /><div className="mt-4 border-t border-[#d3cbc0] pt-3 font-mono text-[10px] uppercase tracking-wider text-[#8e8176]">Personalization saved locally in this browser</div></div>}
       {draftDrawer && <DraftDrawer estimates={managedEstimates} currentId={draft.estimateId ?? ''} isLoading={isEstimateLoading} error={estimateError} onClose={() => setDraftDrawer(false)} onOpen={(estimateId) => void openEstimate(estimateId)} onNew={newEstimate} onApprove={approveEstimate} />}
