@@ -517,6 +517,7 @@ const jobUpdateSchema = z.object({
   fixedPriceCents: z.number().int().positive().max(1_000_000_000).nullable().optional(),
   currency: currencySchema.optional(),
   serviceDate: dateOnlySchema.nullable().optional(),
+  status: z.literal("scheduled").optional(),
   assignedCrew: nullableText,
   dispatchNotes: nullableText,
   internalNotes: nullableText,
