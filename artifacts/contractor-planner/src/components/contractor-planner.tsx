@@ -1239,7 +1239,7 @@ function StaffInvitationSettings({ isOwner }: { isOwner: boolean }) {
     setIsError(false);
     try {
       const result = await invitation.mutateAsync({ data: { email: email.trim() } });
-      setMessage(`Invitation ${result.status.toLowerCase()} for ${email.trim()}.`);
+      setMessage(result.status === 'access_granted' ? `Staff access is enabled for ${email.trim()}. They can sign in now.` : `Invitation sent to ${email.trim()}. They can sign in after accepting it.`);
       setEmail('');
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Invitation could not be sent. Try again.');
