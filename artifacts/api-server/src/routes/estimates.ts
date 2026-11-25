@@ -1,9 +1,11 @@
 import { randomBytes } from "node:crypto";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { Router, type IRouter, type Request, type Response } from "express";
+import { requireStaffAccess } from "../middlewares/staffAuth";
 import { z } from "zod/v4";
 import { sendEstimateEmail } from "../lib/mailer";
 import { createEstimateAttachments } from "../lib/estimate-documents";
+import { requireStaffAccess } from "../middlewares/staffAuth";
 import {
   customers,
   db,
@@ -17,6 +19,7 @@ import {
 } from "@workspace/db";
 
 const router: IRouter = Router();
+router.use(requireStaffAccess);
 
 const FIXED_PRICE_STATEMENT =
   "This is the total price for the scope listed in this estimate. It is not calculated from the number of hours worked. Additional work or a change in scope requires a separately approved change order.";

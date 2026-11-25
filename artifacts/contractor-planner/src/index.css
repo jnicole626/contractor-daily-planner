@@ -1,5 +1,7 @@
 @import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap');
+@layer theme, base, clerk, components, utilities;
 @import 'tailwindcss';
+@import '@clerk/themes/shadcn.css';
 @import 'tw-animate-css';
 @plugin "@tailwindcss/typography";
 
@@ -455,6 +457,7 @@
 .planner-app .action-primary { color: #fff; background: #64743b; border-color: #64743b; }
 .planner-app .action-primary:hover { background: #4d5b2d; border-color: #4d5b2d; }
 .planner-app .planner-input:focus { border-color: #64743b; box-shadow: 0 0 0 2px rgba(100, 116, 59, .16); }
+.cl-formFieldInput::placeholder { color: #8a7e73; opacity: 1; }
 
 .customer-estimate-only { display: none; }
 .financial-invoice-print { display: none; }

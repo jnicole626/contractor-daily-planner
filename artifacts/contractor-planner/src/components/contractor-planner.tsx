@@ -11,7 +11,6 @@ import {
   Clock3,
   ClipboardCheck,
   CloudRain,
-  CloudSun,
   DollarSign,
   Download,
   FileSpreadsheet,
@@ -20,11 +19,13 @@ import {
   Home,
   Leaf,
   Menu,
+  MapPin,
   Paintbrush,
   PanelLeftClose,
   Phone,
   Plus,
   Printer,
+  RefreshCw,
   Receipt,
   Save,
   Settings2,
@@ -38,12 +39,14 @@ import {
   Upload,
   UserCheck,
   Users,
+  LogOut,
   Wind,
   Wrench,
   X,
   XCircle,
 } from 'lucide-react';
 import { useEffect, useMemo, useState, type ChangeEvent, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+import { useCreateStaffInvitation, useHealthCheck, useStartJob } from '@workspace/api-client-react';
 import {
   createEstimateRevision,
   approveEstimateInternally,
@@ -56,14 +59,19 @@ import {
   type SavedEstimate,
   type EstimateVersionStatus,
 } from '@/lib/estimate-actions';
-import { createCustomer, createDirectJob, getCustomers, type CustomerRecord } from '@/lib/operations-actions';
+import { createCustomer, getCustomers, type CustomerRecord } from '@/lib/operations-actions';
 import { FinancialsPanel } from './financials-panel';
 import { JobSchedulePanel } from './job-schedule-panel';
+import { StaffInvitationSettings } from './staff-invitation-settings';
+import { createCustomer, createDirectJob, getCustomers, getJobs, scheduleApprovedJob, type CustomerRecord, type JobListItem, type JobRecord } from '@/lib/operations-actions';
+import { FinancialsPanel } from './financials-panel';
+import { ScheduleApprovalDialog, SchedulesPanel, type SchedulePrompt } from './schedules-panel';
+import { addCountyLineJobToGoogleCalendar, useGoogleCalendar } from '@/lib/google-calendar';
 
-type BidCategory = 'Handyman' | 'Lawn Care' | 'Landscape';
+type BidCategory = 'Handyman' | 'Lawn Care' | 'Landscape' | 'Hauling' | 'Cleaning' | 'Packages' | 'Add-ons';
 type BidStatus = EstimateVersionStatus;
 type JobProgress = 'not_started' | 'scheduled' | 'in_progress' | 'complete';
-type PanelId = 'bid' | 'timesheets' | 'morning' | 'site' | 'materials' | 'financials' | 'compliance' | 'clients';
+type PanelId = 'bid' | 'timesheets' | 'appointments' | 'morning' | 'site' | 'materials' | 'financials' | 'compliance' | 'clients';
 
 type BidLine = {
   id: string;
@@ -90,7 +98,8 @@ type BidDraft = {
   contact: string;
   siteType: string;
   startDate: string;
-  crew: string;
+  crewTechs: number;
+  crewDays: number;
   scope: string;
   siteNotes: string;
   clientNotes: string;
@@ -131,6 +140,21 @@ type TimesheetEntry = {
 // Benchmarks reviewed 2026-10-21: Housecall Pro handyman pricing guide,
 // LawnStarter 2026 lawn-care cost guide, and Angi's Johnson City, TX service listings.
 const LOCAL_PRICING_NOTE = 'Johnson City, TX starting averages · flat prices are for the completed visit or job, not an hourly wage. Adjust for access, travel, materials, disposal, and job complexity.';
+
+const COMBINED_PACKAGES = [
+  { size: 'Small single-wide', light: 650, moderate: 950, heavy: 1400 },
+  { size: 'Large single-wide', light: 850, moderate: 1250, heavy: 1800 },
+  { size: 'Small 2-bedroom', light: 950, moderate: 1400, heavy: 1900 },
+  { size: 'Average 2-bedroom', light: 1200, moderate: 1700, heavy: 2300 },
+  { size: 'Small 3-bedroom', light: 1400, moderate: 1950, heavy: 2700 },
+  { size: 'Average 3-bedroom', light: 1650, moderate: 2300, heavy: 3200 },
+  { size: 'Larger 3-bedroom', light: 1950, moderate: 2700, heavy: 3600 },
+  { size: 'Average 4-bedroom', light: 2200, moderate: 3000, heavy: 4000 },
+].flatMap(({ size, light, moderate, heavy }) => [
+  { service: `${size} · Light combined package`, unit: 'property', rate: light },
+  { service: `${size} · Moderate combined package`, unit: 'property', rate: moderate },
+  { service: `${size} · Heavy combined package (starting at)`, unit: 'property', rate: heavy },
+]);
 
 const LIBRARY: Record<BidCategory, { service: string; unit: string; rate: number }[]> = {
   Handyman: [
@@ -173,12 +197,40 @@ const LIBRARY: Record<BidCategory, { service: string; unit: string; rate: number
     { service: 'Tree or large shrub installation', unit: 'tree', rate: 285 },
     { service: 'Low-voltage landscape lighting', unit: 'fixture', rate: 165 },
   ],
+  Hauling: [
+    { service: 'Pickup load', unit: 'load', rate: 150 },
+    { service: 'Quarter trailer load', unit: 'load', rate: 300 },
+    { service: 'Half trailer load', unit: 'load', rate: 450 },
+    { service: 'Three-quarter trailer load', unit: 'load', rate: 600 },
+    { service: 'Full or additional full trailer load', unit: 'load', rate: 800 },
+  ],
+  Cleaning: [
+    { service: 'Small single-wide trailer · cleaning only', unit: 'property', rate: 275 },
+    { service: 'Large single-wide trailer · cleaning only', unit: 'property', rate: 375 },
+    { service: '2-bedroom home · cleaning only', unit: 'property', rate: 450 },
+    { service: '3-bedroom home · cleaning only', unit: 'property', rate: 650 },
+    { service: '4-bedroom home · cleaning only', unit: 'property', rate: 850 },
+  ],
+  Packages: COMBINED_PACKAGES,
+  'Add-ons': [
+    { service: 'Garage or shed cleanout', unit: 'quoted item', rate: 0 },
+    { service: 'Appliance interior cleaning', unit: 'per appliance', rate: 0 },
+    { service: 'Cabinet interior cleaning', unit: 'quoted item', rate: 0 },
+    { service: 'Interior window cleaning', unit: 'quoted item', rate: 0 },
+    { service: 'Heavy grease removal', unit: 'quoted item', rate: 0 },
+    { service: 'Excessive pet hair', unit: 'quoted item', rate: 0 },
+    { service: 'Extra disposal / dump fees', unit: 'actual cost + handling', rate: 0 },
+    { service: 'Extended travel', unit: 'quoted item', rate: 0 },
+    { service: 'Other / custom add-on service', unit: 'quoted item', rate: 0 },
+  ],
 };
 
 const TABS: { id: PanelId; label: string; icon: typeof Calculator }[] = [
   { id: 'bid', label: 'Estimates', icon: Calculator },
   { id: 'timesheets', label: 'Timesheets', icon: Clock3 },
+  { id: 'appointments', label: 'Appointments', icon: CalendarDays },
   { id: 'morning', label: 'Today', icon: CloudSun },
+  { id: 'morning', label: 'SCHEDULES', icon: CalendarDays },
   { id: 'site', label: 'Field Work', icon: HardHat },
   { id: 'materials', label: 'Materials', icon: BriefcaseBusiness },
   { id: 'financials', label: 'Money', icon: Receipt },
@@ -195,7 +247,8 @@ const createBlankDraft = (overhead = 18): BidDraft => ({
   contact: '',
   siteType: 'Single-family home',
   startDate: '',
-  crew: '1 owner · 1 day',
+  crewTechs: 1,
+  crewDays: 1,
   scope: '',
   siteNotes: '',
   clientNotes: '',
@@ -208,13 +261,27 @@ const createBlankDraft = (overhead = 18): BidDraft => ({
 });
 
 const INITIAL_SETTINGS: PlannerSettings = {
-  companyName: 'Solo Stone Services',
+  companyName: 'County Line Property and Equipment',
   estimatorName: 'Office desk',
   defaultOverhead: 18,
-  logoDataUrl: '/solo-stone-services-logo.png',
+  logoDataUrl: '/county-line-logo.webp',
 };
 
 const SETTINGS_STORAGE_KEY = 'contractor-planner-settings';
+
+function businessLocalToIso(day: string, time: string, timeZone = 'America/Chicago') {
+  const [year, month, date] = day.split('-').map(Number);
+  const [hours, minutes] = time.split(':').map(Number);
+  const desired = Date.UTC(year!, month! - 1, date!, hours!, minutes!);
+  let candidate = new Date(desired);
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(candidate);
+    const values = Object.fromEntries(parts.map((part) => [part.type, Number(part.value)]));
+    const shown = Date.UTC(values.year, values.month - 1, values.day, values.hour, values.minute);
+    candidate = new Date(candidate.getTime() + (desired - shown));
+  }
+  return candidate.toISOString();
+}
 
 const INITIAL_TIMESHEETS: TimesheetEntry[] = [];
 
@@ -234,12 +301,13 @@ function readStorage<T>(key: string, fallback: T): T {
 function readPlannerSettings(): PlannerSettings {
   const stored = readStorage<Partial<PlannerSettings> | null>(SETTINGS_STORAGE_KEY, null);
   if (!stored) return INITIAL_SETTINGS;
-  const migratingDefaultBrand = !stored.companyName || stored.companyName === 'Northline Field Co.' || stored.companyName === 'Hearth & Hammer Home Services';
+  const migratingDefaultBrand = !stored.companyName || ['Solo Stone Services', 'Northline Field Co.', 'Hearth & Hammer Home Services'].includes(stored.companyName);
+  const migratingDefaultLogo = stored.logoDataUrl === '/solo-stone-services-logo.png';
   return {
     ...INITIAL_SETTINGS,
     ...stored,
     companyName: migratingDefaultBrand ? INITIAL_SETTINGS.companyName : (stored.companyName ?? INITIAL_SETTINGS.companyName),
-    logoDataUrl: migratingDefaultBrand && !stored.logoDataUrl ? INITIAL_SETTINGS.logoDataUrl : (stored.logoDataUrl ?? INITIAL_SETTINGS.logoDataUrl),
+    logoDataUrl: migratingDefaultLogo || (migratingDefaultBrand && !stored.logoDataUrl) ? INITIAL_SETTINGS.logoDataUrl : (stored.logoDataUrl ?? INITIAL_SETTINGS.logoDataUrl),
   };
 }
 
@@ -248,6 +316,10 @@ const SERVICE_TYPE_BY_CATEGORY: Record<BidCategory, FixedPriceEstimatePayload['s
   Handyman: 'handyman',
   'Lawn Care': 'lawn_care',
   Landscape: 'landscaping',
+  Hauling: 'construction',
+  Cleaning: 'construction',
+  Packages: 'construction',
+  'Add-ons': 'construction',
 };
 
 const CATEGORY_BY_SERVICE_TYPE: Record<FixedPriceEstimatePayload['serviceType'], BidCategory> = {
@@ -258,20 +330,23 @@ const CATEGORY_BY_SERVICE_TYPE: Record<FixedPriceEstimatePayload['serviceType'],
 };
 
 function estimateServiceType(lines: BidLine[]): FixedPriceEstimatePayload['serviceType'] {
-  const counts = lines.reduce<Record<BidCategory, number>>((total, line) => {
-    if (line.qty > 0 && line.rate > 0) total[line.category] += 1;
-    return total;
-  }, { Handyman: 0, 'Lawn Care': 0, Landscape: 0 });
+  const counts = Object.fromEntries(
+    (Object.keys(LIBRARY) as BidCategory[]).map((category) => [category, 0]),
+  ) as Record<BidCategory, number>;
+  for (const line of lines) {
+    if (line.qty > 0 && line.rate > 0) counts[line.category] += 1;
+  }
   const category = (Object.keys(counts) as BidCategory[]).reduce((winner, category) =>
     counts[category] > counts[winner] ? category : winner, 'Handyman');
   return SERVICE_TYPE_BY_CATEGORY[category];
 }
 
 function categoryFromDescription(description: string, fallback: BidCategory) {
-  const match = description.match(/^\[(Handyman|Lawn Care|Landscape)\]\s*/);
+  const match = description.match(/^\[([^\]]+)\]\s*/);
+  const matchedCategory = match?.[1];
   return {
-    category: (match?.[1] as BidCategory | undefined) ?? fallback,
-    service: description.replace(/^\[(Handyman|Lawn Care|Landscape)\]\s*/, ''),
+    category: matchedCategory && Object.prototype.hasOwnProperty.call(LIBRARY, matchedCategory) ? matchedCategory as BidCategory : fallback,
+    service: description.replace(/^\[[^\]]+\]\s*/, ''),
   };
 }
 
@@ -289,6 +364,13 @@ function buildEstimatePayload(draft: BidDraft, requireEmail = false): FixedPrice
   if (!scopeSummary) throw new Error('Add a non-empty scope of work before saving this estimate.');
 
   const pricedLines = draft.lines.filter((line) => line.qty > 0 && line.unit.trim() && line.service.trim());
+  const selectedLines = draft.lines.filter((line) => line.qty > 0 && line.unit.trim() && line.service.trim());
+  const unpricedLines = selectedLines.filter((line) => Math.round(line.rate * 100) <= 0);
+  if (unpricedLines.length) {
+    throw new Error(`Enter a quoted price for ${unpricedLines.map((line) => line.service).join(', ')} before saving this estimate.`);
+  }
+  const pricedLines = selectedLines.filter((line) => Math.round(line.rate * 100) > 0);
+  if (!pricedLines.length) throw new Error('Add at least one line with a positive quantity and price before saving this estimate.');
   const lineItems: FixedPriceEstimatePayload['lineItems'] = pricedLines.map((line) => ({
     id: line.id,
     category: 'labor' as const,
@@ -334,7 +416,7 @@ function buildEstimatePayload(draft: BidDraft, requireEmail = false): FixedPrice
     depositType: 'none',
     depositValue: null,
     paymentTerms: '',
-    scheduleTerms: '',
+    scheduleTerms: draft.startDate ? 'Requested start date: ' + draft.startDate : '',
     expirationDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
   };
 }
@@ -368,8 +450,9 @@ function savedEstimateToDraft(saved: SavedEstimate, updatedAt = new Date().toISO
     address: saved.draft.propertyAddress,
     contact: '',
     siteType: 'Single-family home',
-    startDate: '',
-    crew: '1 owner · 1 day',
+    startDate: saved.draft.scheduleTerms.match(/Requested start date:\s*(\d{4}-\d{2}-\d{2})/)?.[1] ?? '',
+    crewTechs: 1,
+    crewDays: 1,
     scope: saved.draft.scopeSummary,
     siteNotes: saved.draft.accessNotes || saved.draft.assumptions || '',
     clientNotes: saved.draft.exclusions || '',
@@ -731,9 +814,14 @@ function ClientsPanel() {
   const [message, setMessage] = useState('');
   const [addingCustomer, setAddingCustomer] = useState(false);
   const [customer, setCustomer] = useState({ name: '', email: '', phone: '', address: '', city: 'Johnson City', region: 'TX', zip: '', accessNotes: '' });
-  const [job, setJob] = useState({ title: '', type: 'handyman' as 'handyman' | 'lawn_care' | 'landscaping' | 'construction', date: '', start: '08:00', end: '12:00', price: '', notes: '' });
-  useEffect(() => { void getCustomers().then((result) => { setCustomers((current) => [...result.customers, ...current.filter((item) => !result.customers.some((saved) => saved.id === item.id))]); setSelectedCustomerId((current) => current || result.customers[0]?.id || ''); }).catch((error) => setMessage(error instanceof Error ? error.message : 'Could not load customers.')); }, []);
-  const selected = customers.find((item) => item.id === selectedCustomerId);
+
+  useEffect(() => {
+    void getCustomers().then((result) => {
+      setCustomers(result.customers);
+      setSelectedCustomerId((current) => current || result.customers[0]?.id || '');
+    }).catch((error) => setMessage(error instanceof Error ? error.message : 'Could not load customers.'));
+  }, []);
+
   const addCustomer = async (event: React.FormEvent) => {
     event.preventDefault();
     if (addingCustomer) return;
@@ -741,30 +829,86 @@ function ClientsPanel() {
     setMessage('');
     try {
       const result = await createCustomer({
-        name: customer.name, email: customer.email, phone: customer.phone,
+        name: customer.name,
+        email: customer.email,
+        phone: customer.phone,
         property: { addressLine1: customer.address, addressLine2: '', city: customer.city, region: customer.region, postalCode: customer.zip, accessNotes: customer.accessNotes },
       });
       setCustomers((current) => [...current, result.customer]);
       setSelectedCustomerId(result.customer.id);
       setCustomer({ name: '', email: '', phone: '', address: '', city: 'Johnson City', region: 'TX', zip: '', accessNotes: '' });
-      setMessage(`${result.customer.name} added. You can schedule work below.`);
+      setMessage(`${result.customer.name} was added to your client records.`);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not add customer.');
     } finally {
       setAddingCustomer(false);
     }
   };
-  const scheduleJob = async (event: React.FormEvent) => { event.preventDefault(); const property = selected?.properties[0]; if (!selected || !property) { setMessage('Select a customer with a service address first.'); return; } try { const start = new Date(`${job.date}T${job.start}:00`).toISOString(); const end = new Date(`${job.date}T${job.end}:00`).toISOString(); const result = await createDirectJob({ customerId: selected.id, propertyId: property.id, serviceType: job.type, title: job.title, description: job.notes, fixedPriceCents: job.price ? Math.round(Number(job.price) * 100) : null, serviceDate: job.date, scheduledStart: start, scheduledEnd: end, assignedCrew: 'Husband / field', dispatchNotes: '', internalNotes: '', status: 'scheduled' }); setMessage(`${result.job.jobNumber} scheduled for ${selected.name}.`); setJob((current) => ({ ...current, title: '', price: '', notes: '' })); } catch (error) { setMessage(error instanceof Error ? error.message : 'Could not schedule job.'); } };
+
   const field = (label: string, value: string, onChange: (value: string) => void, type = 'text', required = false) => <label className="block"><span className="label-caps">{label}</span><input required={required} type={type} value={value} onChange={(event) => onChange(event.target.value)} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" /></label>;
-  return <main className="mx-auto max-w-[1600px] p-3 pb-16 md:p-7 md:pb-20"><div className="mb-5"><div className="label-caps text-[#64743b]">Customer care · direct entry</div><h1 className="mt-2 font-display text-4xl font-bold tracking-[-0.05em] text-[#29231f] md:text-6xl">Clients & jobs</h1><p className="mt-3 text-base text-[#786e66]">Add an existing customer and schedule work without creating an estimate.</p></div>{message && <div role="status" className="mb-5 rounded-sm border border-[#c9c0b5] bg-[#f7f2ea] px-4 py-3 text-sm text-[#5d5148]">{message}</div>}<div className="grid items-start gap-5 xl:grid-cols-2"><form onSubmit={addCustomer} className="workbook-page rounded-md p-5 md:p-7"><div className="label-caps text-[#64743b]">New customer</div><h2 className="mt-1 font-display text-2xl font-bold">Add client and address</h2><div className="mt-5 grid gap-3 sm:grid-cols-2">{field('Name', customer.name, (value) => setCustomer((current) => ({ ...current, name: value })), 'text', true)}{field('Email', customer.email, (value) => setCustomer((current) => ({ ...current, email: value })), 'email')}{field('Phone', customer.phone, (value) => setCustomer((current) => ({ ...current, phone: value })))}{field('Service address', customer.address, (value) => setCustomer((current) => ({ ...current, address: value })), 'text', true)}{field('City', customer.city, (value) => setCustomer((current) => ({ ...current, city: value })))}{field('State', customer.region, (value) => setCustomer((current) => ({ ...current, region: value })))}{field('ZIP', customer.zip, (value) => setCustomer((current) => ({ ...current, zip: value })))}</div><button type="submit" disabled={addingCustomer} className="action-primary mt-5">{addingCustomer ? 'Adding customer…' : 'Add customer'}</button></form><form onSubmit={scheduleJob} className="workbook-page rounded-md p-5 md:p-7"><div className="label-caps text-[#64743b]">Direct scheduling</div><h2 className="mt-1 font-display text-2xl font-bold">Schedule a job</h2><label className="mt-5 block"><span className="label-caps">Customer</span><select required value={selectedCustomerId} onChange={(event) => setSelectedCustomerId(event.target.value)} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm"><option value="">Select existing customer</option>{customers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><div className="mt-3 grid gap-3 sm:grid-cols-2">{field('Job title', job.title, (value) => setJob((current) => ({ ...current, title: value })), 'text', true)}{field('Date', job.date, (value) => setJob((current) => ({ ...current, date: value })), 'date', true)}{field('Start time', job.start, (value) => setJob((current) => ({ ...current, start: value })), 'time', true)}{field('End time', job.end, (value) => setJob((current) => ({ ...current, end: value })), 'time', true)}</div><label className="mt-3 block"><span className="label-caps">Service type</span><select value={job.type} onChange={(event) => setJob((current) => ({ ...current, type: event.target.value as typeof current.type }))} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm"><option value="handyman">Handyman</option><option value="lawn_care">Lawn care</option><option value="landscaping">Landscaping</option><option value="construction">Contract labor</option></select></label>{field('Flat price (optional)', job.price, (value) => setJob((current) => ({ ...current, price: value })), 'number')}<button type="submit" className="action-primary mt-5" disabled={!selected}>Schedule job</button>{selected && <p className="mt-3 text-xs text-[#786e66]">Address: {selected.properties[0]?.addressLine1 || 'No address on file'}</p>}</form></div></main>;
+
+  return <main className="mx-auto max-w-[1600px] p-3 pb-16 md:p-7 md:pb-20"><div className="mb-5"><div className="label-caps text-[#64743b]">Customer records</div><h1 className="mt-2 font-display text-4xl font-bold tracking-[-0.05em] text-[#29231f] md:text-6xl">Clients</h1><p className="mt-3 text-base text-[#786e66]">Add and maintain customer contact and property records. Schedule service calls and jobs from the Appointments calendar.</p></div>{message && <div role="status" className="mb-5 rounded-sm border border-[#c9c0b5] bg-[#f7f2ea] px-4 py-3 text-sm text-[#5d5148]">{message}</div>}<div className="grid items-start gap-5 xl:grid-cols-2"><form onSubmit={addCustomer} className="workbook-page rounded-md p-5 md:p-7"><div className="label-caps text-[#64743b]">New customer</div><h2 className="mt-1 font-display text-2xl font-bold">Add client and address</h2><div className="mt-5 grid gap-3 sm:grid-cols-2">{field('Name', customer.name, (value) => setCustomer((current) => ({ ...current, name: value })), 'text', true)}{field('Email', customer.email, (value) => setCustomer((current) => ({ ...current, email: value })), 'email')}{field('Phone', customer.phone, (value) => setCustomer((current) => ({ ...current, phone: value })))}{field('Service address', customer.address, (value) => setCustomer((current) => ({ ...current, address: value })), 'text', true)}{field('City', customer.city, (value) => setCustomer((current) => ({ ...current, city: value })))}{field('State', customer.region, (value) => setCustomer((current) => ({ ...current, region: value })))}{field('ZIP', customer.zip, (value) => setCustomer((current) => ({ ...current, zip: value })))}{field('Access notes', customer.accessNotes, (value) => setCustomer((current) => ({ ...current, accessNotes: value })) )}</div><button type="submit" disabled={addingCustomer} className="action-primary mt-5">{addingCustomer ? 'Saving customer…' : 'Save customer record'}</button></form><section className="workbook-page rounded-md p-5 md:p-7"><div className="label-caps text-[#64743b]">Saved records</div><h2 className="mt-1 font-display text-2xl font-bold">Customer directory</h2>{customers.length === 0 ? <p className="mt-4 text-sm text-[#786e66]">No customer records yet. Add the first customer on the left.</p> : <div className="mt-4 space-y-2">{customers.map((item) => <article key={item.id} className={`rounded-sm border p-3 ${selectedCustomerId === item.id ? 'border-[#64743b] bg-[#eef2e6]' : 'border-[#d3cbc0] bg-white/60'}`}><button type="button" className="w-full text-left" onClick={() => setSelectedCustomerId(item.id)}><div className="font-bold text-[#29231f]">{item.name}</div><div className="mt-1 text-sm text-[#786e66]">{item.email || 'No email'}{item.phone ? ` · ${item.phone}` : ''}</div>{item.properties[0] && <div className="mt-1 text-xs text-[#786e66]">{item.properties[0].addressLine1}, {item.properties[0].city || ''} {item.properties[0].region || ''} {item.properties[0].postalCode || ''}</div>}</button></article>)}</div>}</section></div></main>;
 }
 
-function OperationsPanel({ panel, companyName, logoSrc, approvedJobId }: { panel: PanelId; companyName: string; logoSrc?: string; approvedJobId?: string }) {
+function OperationsPanel({ panel, companyName, logoSrc, approvedJobId, onOpenClients }: { panel: PanelId; companyName: string; logoSrc?: string; approvedJobId?: string; onOpenClients?: () => void }) {
+function FieldWorkPanel() {
+  const [jobs, setJobs] = useState<JobListItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [feedback, setFeedback] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
+  const startJob = useStartJob();
+
+  const refreshJobs = async () => {
+    setLoading(true);
+    try {
+      const result = await getJobs();
+      setJobs(result.jobs);
+      setLoadError('');
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : 'Could not load jobs.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { void refreshJobs(); }, []);
+
+  const start = async (job: JobListItem) => {
+    setFeedback(null);
+    try {
+      await startJob.mutateAsync({ jobId: job.job.id });
+      setFeedback({ tone: 'success', text: `${job.job.jobNumber} is now in progress.` });
+      await refreshJobs();
+    } catch (error) {
+      setFeedback({ tone: 'error', text: error instanceof Error ? error.message : 'Could not start this job. Try again.' });
+    }
+  };
+
+  const eligible = jobs.filter(({ job }) => ['approved', 'scheduled'].includes(job.status.toLowerCase()));
+  return <main className="mx-auto max-w-[1600px] p-3 pb-16 md:p-7 md:pb-20">
+    <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+      <div><div className="label-caps text-[#64743b]">Field work · crew dispatch</div><h1 className="mt-2 font-display text-4xl font-bold tracking-[-0.05em] text-[#29231f] md:text-6xl">Field Work</h1><p className="mt-3 max-w-2xl text-base text-[#786e66]">Approved and scheduled jobs, ready to move from the desk to the driveway.</p></div>
+      <button data-testid="button-refresh-jobs" type="button" onClick={() => void refreshJobs()} disabled={loading} className="action-secondary"><RefreshCw size={15} className={loading ? 'animate-spin' : ''} /> Refresh jobs</button>
+    </div>
+    {feedback && <div data-testid="status-job-start-feedback" role={feedback.tone === 'error' ? 'alert' : 'status'} className={`mb-5 rounded-sm border px-4 py-3 text-sm ${feedback.tone === 'success' ? 'border-[#b9d3c1] bg-[#edf5ef] text-[#236b4a]' : 'border-[#e6b9b4] bg-[#fdf0ee] text-[#a32e29]'}`}>{feedback.text}</div>}
+    {loadError && <div data-testid="status-jobs-error" role="alert" className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-sm border border-[#e6b9b4] bg-[#fdf0ee] px-4 py-3 text-sm text-[#a32e29]"><span>Could not load field jobs: {loadError}</span><button type="button" onClick={() => void refreshJobs()} className="action-secondary">Try again</button></div>}
+    {loading ? <div aria-label="Loading jobs" className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{[0, 1, 2].map((item) => <div key={item} className="workbook-paper h-44 animate-pulse rounded-sm p-5"><div className="h-3 w-24 bg-[#e4ddd3]" /><div className="mt-5 h-5 w-2/3 bg-[#e4ddd3]" /><div className="mt-4 h-3 w-1/2 bg-[#e4ddd3]" /></div>)}</div>
+      : !loadError && jobs.length === 0 ? <div className="workbook-page workbook-grid rounded-md p-8 md:p-14"><div className="mx-auto flex min-h-[300px] max-w-2xl flex-col items-center justify-center text-center"><div className="mb-4 rounded-full border border-[#d3cbc0] bg-white/70 p-4 text-[#64743b]"><HardHat size={28} /></div><div className="label-caps text-[#64743b]">Field work · all clear</div><h2 className="mt-2 font-display text-3xl font-bold text-[#29231f]">No jobs on the board</h2><p className="mt-3 max-w-lg leading-7 text-[#786e66]">Jobs will appear here after they are scheduled or an estimate is approved internally.</p></div></div>
+      : !loadError && eligible.length === 0 ? <div className="workbook-page rounded-md p-7 text-center"><h2 className="font-display text-2xl font-bold">Nothing ready to start</h2><p className="mt-2 text-sm text-[#786e66]">There are {jobs.length} job{jobs.length === 1 ? '' : 's'} in the planner, but none are approved or scheduled yet.</p></div>
+      : <div className="grid items-start gap-3 md:grid-cols-2 xl:grid-cols-3">{eligible.map(({ job, customerName, propertyAddress }) => <article data-testid={`card-field-job-${job.id}`} key={job.id} className="workbook-paper rounded-sm border border-[#d3cbc0] p-5"><div className="flex items-start justify-between gap-3"><span className="label-caps text-[#64743b]">{job.jobNumber}</span><span className={`status-pill ${job.status.toLowerCase() === 'approved' ? 'status-olive' : 'status-yellow'}`}>{job.status.replaceAll('_', ' ')}</span></div><h2 className="mt-3 font-display text-2xl font-bold leading-tight">{job.title}</h2><p className="mt-2 text-sm font-semibold text-[#5d5148]">{customerName}</p><p className="mt-3 flex items-start gap-2 text-sm leading-6 text-[#786e66]"><MapPin size={15} className="mt-1 shrink-0 text-[#64743b]" />{propertyAddress || 'No service address recorded'}</p><div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-[#d3cbc0] pt-3 font-mono text-[10px] uppercase tracking-wider text-[#8a7e73]"><span>{job.serviceDate ? new Date(`${job.serviceDate}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Date not set'}</span><span>{job.serviceType.replaceAll('_', ' ')}</span>{job.fixedPriceCents != null && <span>{money(job.fixedPriceCents / 100)}</span>}</div><button data-testid={`button-start-job-${job.id}`} type="button" disabled={startJob.isPending} onClick={() => void start({ job, customerName, propertyAddress })} className="action-primary mt-5 w-full disabled:cursor-not-allowed disabled:opacity-55"><HardHat size={15} />{startJob.isPending ? 'Starting job…' : 'Start job'}</button></article>)}</div>}
+  </main>;
+}
+
+function OperationsPanel({ panel, companyName, logoSrc, googleConnected, googleStatus, googleEventIds, onConnectGoogle, onAddGoogleEvent }: { panel: PanelId; companyName: string; logoSrc?: string; googleConnected: boolean; googleStatus: string; googleEventIds: Record<string, string>; onConnectGoogle: () => void; onAddGoogleEvent: (job: JobRecord) => void }) {
+  if (panel === 'morning') return <SchedulesPanel companyName={companyName} googleConnected={googleConnected} googleStatus={googleStatus} googleEventIds={googleEventIds} onConnectGoogle={onConnectGoogle} onAddGoogleEvent={onAddGoogleEvent} />;
   if (panel === 'clients') return <ClientsPanel />;
-  if (panel === 'site' || panel === 'morning') return <JobSchedulePanel key={panel} todayOnly={panel === 'morning'} initialJobId={approvedJobId} />;
+  if (panel === 'appointments' || panel === 'site' || panel === 'morning') return <JobSchedulePanel key={panel} todayOnly={panel === 'morning'} initialJobId={approvedJobId} showCalendar={panel === 'appointments'} onOpenClients={onOpenClients} />;
   if (panel === 'financials') return <FinancialsPanel companyName={companyName} logoSrc={logoSrc} officePhone={COMPANY_OFFICE} cellPhone={COMPANY_CELL} email={COMPANY_EMAIL} />;
+  if (panel === 'site') return <FieldWorkPanel />;
   const details: Record<Exclude<PanelId, 'bid' | 'timesheets'>, { eyebrow: string; title: string; description: string; action: string }> = {
+    appointments: { eyebrow: 'Appointments · service calls and jobs', title: 'Appointments', description: 'Schedule customer visits and jobs, then send them to your connected Google Calendar.', action: 'Connect Google Calendar above to sync appointments.' },
     morning: { eyebrow: 'Today · ready for your first job', title: 'Today', description: 'Add your real visits and office follow-ups as they are booked.', action: 'Your daily schedule will appear here once you add a job.' },
+    morning: { eyebrow: 'Schedules · ready for your first job', title: 'Schedules', description: 'Book and view upcoming jobs on your calendar.', action: 'Approved jobs will appear here after you schedule them.' },
     site: { eyebrow: 'Field work · no jobs yet', title: 'Field Work', description: 'Keep the field owner’s stops, progress notes, and closeout details together.', action: 'Create an estimate first, then use its job details here.' },
     materials: { eyebrow: 'Materials · no items yet', title: 'Materials', description: 'Track customer-approved materials, pickups, receipts, and disposal for real jobs.', action: 'Materials will appear here when you add them to a job.' },
     financials: { eyebrow: 'Money · no activity yet', title: 'Money', description: 'Keep estimate totals, expenses, invoices, and payments tied to actual work.', action: 'Financial activity will appear here after you save an estimate.' },
@@ -893,6 +1037,12 @@ function BidBuilder({
       updatedAt: new Date().toISOString(),
       lines: current.lines.map((line) => line.id === id ? { ...line, [key]: Math.max(0, Number.isFinite(value) ? value : 0) } : line),
     }));
+  const renameService = (id: string, service: string) =>
+    setDraft((current) => current.status === 'accepted' ? current : ({
+      ...current,
+      updatedAt: new Date().toISOString(),
+      lines: current.lines.map((line) => line.id === id ? { ...line, service } : line),
+    }));
   const removeLine = (id: string) =>
     setDraft((current) => current.status === 'accepted' ? current : ({ ...current, updatedAt: new Date().toISOString(), lines: current.lines.filter((line) => line.id !== id) }));
 
@@ -925,12 +1075,27 @@ function BidBuilder({
           <TextField label="Access / site conditions" value={draft.siteNotes} onChange={(value) => update('siteNotes', value)} placeholder="Gate code, pets, slope, irrigation, parking, disposal…" />
         </div>
         <div className="mt-3 rounded-sm border border-[#d3cbc0] bg-[#e9e3d9]/70 p-3">
-          <SelectField label="Crew plan" value={draft.crew} onChange={(value) => update('crew', value)} options={['1 tech · 1 day', '2 techs · 1 day', '2 techs · 2 days', 'Landscape crew · 3 days', 'Helper / vendor allowance']} />
-          <p className="mt-2 flex items-center gap-2 font-mono text-[10px] uppercase tracking-wide text-[#8a7e73]"><Users size={13} /> Adjust quantities after the site walk.</p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block">
+              <span className="label-caps">Technicians</span>
+              <input data-testid="input-crew-technicians" aria-label="Number of technicians" type="number" min="1" step="1" value={draft.crewTechs} onChange={(event) => update('crewTechs', Math.max(1, Number(event.target.value) || 1))} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" />
+            </label>
+            <label className="block">
+              <span className="label-caps">Days</span>
+              <input data-testid="input-crew-days" aria-label="Number of work days" type="number" min="0.5" step="0.5" value={draft.crewDays} onChange={(event) => update('crewDays', Math.max(0.5, Number(event.target.value) || 0.5))} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" />
+            </label>
+          </div>
+          <p className="mt-2 flex items-center gap-2 font-mono text-[10px] uppercase tracking-wide text-[#8a7e73]"><Users size={13} /> Adjust either count after the site walk.</p>
         </div>
 
         <SectionRule title="Service Library" icon={Wrench} />
-        <div className="mb-3 rounded-sm border border-[#c9d8b4] bg-[#eef4e5] px-3 py-2 text-xs leading-relaxed text-[#48552d]"><strong>Johnson City area pricing.</strong> {LOCAL_PRICING_NOTE}</div>
+        <div className="mb-3 rounded-sm border border-[#c9d8b4] bg-[#eef4e5] px-3 py-2 text-xs leading-relaxed text-[#48552d]">
+          {['Handyman', 'Lawn Care', 'Landscape'].includes(selectedCategory)
+            ? <><strong>Johnson City area pricing.</strong> {LOCAL_PRICING_NOTE}</>
+            : selectedCategory === 'Add-ons'
+              ? <><strong>Quote separately.</strong> Enter a final price for each selected add-on before saving.</>
+              : <><strong>Rates from your estimate form.</strong> Adjust the line price for the property and job conditions.</>}
+        </div>
         <div className="mb-3 flex flex-wrap gap-2">
           {(Object.keys(LIBRARY) as BidCategory[]).map((category) => (
             <button
@@ -940,12 +1105,12 @@ function BidBuilder({
               onClick={() => setSelectedCategory(category)}
               className={`rounded-full border px-3 py-1.5 text-xs font-bold uppercase tracking-wider transition-colors ${selectedCategory === category ? 'border-[#64743b] bg-[#64743b] text-white' : 'border-[#c9c0b5] bg-white/60 text-[#786e66] hover:border-[#64743b] hover:text-[#64743b]'}`}
             >
-              {category === 'Handyman' ? <Paintbrush size={13} className="mr-1 inline" /> : category === 'Lawn Care' ? <Leaf size={13} className="mr-1 inline" /> : <Trees size={13} className="mr-1 inline" />}
+              {category === 'Handyman' ? <Paintbrush size={13} className="mr-1 inline" /> : category === 'Lawn Care' ? <Leaf size={13} className="mr-1 inline" /> : category === 'Landscape' ? <Trees size={13} className="mr-1 inline" /> : <Wrench size={13} className="mr-1 inline" />}
               {category}
             </button>
           ))}
         </div>
-        <div className="grid gap-2 sm:grid-cols-2">
+        <div className="grid max-h-72 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
           {LIBRARY[selectedCategory].map((service) => (
             <button
               data-testid={`button-add-service-${service.service.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
@@ -956,7 +1121,7 @@ function BidBuilder({
             >
               <span className="pr-2 text-xs font-bold leading-tight text-[#41372f]">
                 {service.service}
-                <span className="mt-0.5 block font-mono text-[10px] font-normal text-[#a39990]">{money(service.rate)} flat / {service.unit}</span>
+                <span className="mt-0.5 block font-mono text-[10px] font-normal text-[#a39990]">{service.rate > 0 ? `${money(service.rate)} flat / ${service.unit}` : `Quoted separately / ${service.unit}`}</span>
               </span>
               <Plus size={15} className="shrink-0 text-[#a39990] group-hover:text-[#64743b]" />
             </button>
@@ -971,7 +1136,7 @@ function BidBuilder({
             {draft.lines.map((line) => (
               <div data-testid={`row-bid-line-${line.id}`} key={line.id} className="grid grid-cols-[minmax(0,1fr)_58px_88px_26px] items-center gap-2 rounded-sm border border-[#ddd5ca] bg-white/65 p-2">
                 <div className="min-w-0">
-                  <div className="truncate text-xs font-bold text-[#332b25]">{line.service}</div>
+                  {line.category === 'Add-ons' ? <input data-testid={`input-service-name-${line.id}`} aria-label="Add-on service description" type="text" value={line.service} onChange={(event) => renameService(line.id, event.target.value)} className="planner-input w-full rounded-sm px-1.5 py-1 text-xs font-bold" /> : <div className="truncate text-xs font-bold text-[#332b25]">{line.service}</div>}
                   <div className="font-mono text-[10px] uppercase text-[#a39990]">{line.category} · flat price / {line.unit}</div>
                 </div>
                 <input data-testid={`input-quantity-${line.id}`} aria-label={`Quantity for ${line.service}`} type="number" min="0" step="0.25" value={line.qty} onChange={(event) => patchLine(line.id, 'qty', Number(event.target.value))} className="planner-input w-full rounded-sm px-1.5 py-1.5 text-right font-mono text-xs" />
@@ -1117,13 +1282,39 @@ function DraftDrawer({
   );
 }
 
-export function ContractorPlanner() {
+export function ContractorPlanner({ userName, isOwner, onSignOut }: { userName?: string; isOwner?: boolean; onSignOut?: () => void }) {
+function StaffInvitationSettings({ isOwner }: { isOwner: boolean }) {
+  const invitation = useCreateStaffInvitation();
+  const [email, setEmail] = useState('');
+  const [message, setMessage] = useState('');
+  const [isError, setIsError] = useState(false);
+  if (!isOwner) return null;
+  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setMessage('');
+    setIsError(false);
+    try {
+      const result = await invitation.mutateAsync({ data: { email: email.trim() } });
+      setMessage(result.status === 'access_granted' ? `Staff access is enabled for ${email.trim()}. They can sign in now.` : `Invitation sent to ${email.trim()}. They can sign in after accepting it.`);
+      setEmail('');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Invitation could not be sent. Try again.');
+      setIsError(true);
+    }
+  };
+  return <section className="mt-4 border-t border-[#d3cbc0] pt-4"><div className="label-caps text-[#64743b]">Owner access</div><h3 className="mt-1 font-display text-lg font-bold">Invite a staff member</h3><p className="mt-1 text-xs leading-5 text-[#786e66]">Staff can sign in after accepting their invitation. Customer access is not available.</p><form onSubmit={(event) => void submit(event)} className="mt-3"><label className="label-caps" htmlFor="staff-invite-email">Staff email</label><input id="staff-invite-email" data-testid="input-staff-invite-email" required type="email" maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" placeholder="name@example.com" /><button data-testid="button-send-staff-invitation" type="submit" disabled={invitation.isPending} className="action-primary mt-3 w-full disabled:cursor-not-allowed disabled:opacity-55">{invitation.isPending ? 'Sending invitation…' : 'Send invitation'}</button></form>{message && <p data-testid="status-staff-invitation" role={isError ? 'alert' : 'status'} className={`mt-3 rounded-sm border px-3 py-2 text-xs ${isError ? 'border-[#e6b9b4] bg-[#fdf0ee] text-[#a32e29]' : 'border-[#b9d3c1] bg-[#edf5ef] text-[#236b4a]'}`}>{message}</p>}</section>;
+}
+
+export function ContractorPlanner({ userName, isOwner, onSignOut }: { userName: string; isOwner: boolean; onSignOut: () => void }) {
   const [activePanel, setActivePanel] = useState<PanelId>('bid');
   const [approvedJobId, setApprovedJobId] = useState<string>();
   const [mobileNav, setMobileNav] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [draftDrawer, setDraftDrawer] = useState(false);
   const [toast, setToast] = useState('');
+  const [schedulePrompt, setSchedulePrompt] = useState<SchedulePrompt | null>(null);
+  const googleCalendar = useGoogleCalendar();
+  const [googleEventIds, setGoogleEventIds] = useState<Record<string, string>>(() => readStorage('contractor-planner-google-events', {}));
   const [settings, setSettings] = useState<PlannerSettings>(readPlannerSettings);
   const [selectedCategory, setSelectedCategory] = useState<BidCategory>(() => readStorage('contractor-planner-category', 'Handyman'));
   const [draft, setDraft] = useState<BidDraft>(() => createBlankDraft(INITIAL_SETTINGS.defaultOverhead));
@@ -1133,6 +1324,7 @@ export function ContractorPlanner() {
   const [isSavingEstimate, setIsSavingEstimate] = useState(false);
   const [isSendingEstimate, setIsSendingEstimate] = useState(false);
   const [timesheets, setTimesheets] = useState<TimesheetEntry[]>(() => readStorage<TimesheetEntry[]>('contractor-planner-timesheets', INITIAL_TIMESHEETS).filter((entry) => !['time-1', 'time-2'].includes(entry.id)));
+  const health = useHealthCheck();
 
   const refreshEstimateInbox = async () => {
     const estimates = await getManagedEstimates();
@@ -1170,7 +1362,43 @@ export function ContractorPlanner() {
   useEffect(() => { window.localStorage.setItem('contractor-planner-settings', JSON.stringify(settings)); }, [settings]);
   useEffect(() => { window.localStorage.setItem('contractor-planner-category', JSON.stringify(selectedCategory)); }, [selectedCategory]);
   useEffect(() => { window.localStorage.setItem('contractor-planner-timesheets', JSON.stringify(timesheets)); }, [timesheets]);
+  useEffect(() => { window.localStorage.setItem('contractor-planner-google-events', JSON.stringify(googleEventIds)); }, [googleEventIds]);
   useEffect(() => { if (!toast) return; const timer = window.setTimeout(() => setToast(''), 4200); return () => window.clearTimeout(timer); }, [toast]);
+
+  const addJobToGoogleCalendar = async (job: JobRecord) => {
+    if (!googleCalendar.accessToken) { setToast('Connect Google Calendar first, then add this job.'); return; }
+    if (!job.serviceDate) { setToast('Set a schedule date before adding this job to Google Calendar.'); return; }
+    try {
+      const eventId = await addCountyLineJobToGoogleCalendar(googleCalendar.accessToken, job.serviceDate);
+      if (eventId) setGoogleEventIds((current) => ({ ...current, [job.id]: eventId }));
+      setToast('Job added to Google Calendar.');
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : 'Google Calendar could not save this job.');
+    }
+  };
+
+  const scheduleApprovedJobForDate = async (date: string) => {
+    if (!schedulePrompt) return;
+    const prompt = schedulePrompt;
+    try {
+      await scheduleApprovedJob(prompt.jobId, date);
+      setSchedulePrompt(null);
+      setActivePanel('morning');
+      if (googleCalendar.accessToken) {
+        try {
+          const eventId = await addCountyLineJobToGoogleCalendar(googleCalendar.accessToken, date);
+          if (eventId) setGoogleEventIds((current) => ({ ...current, [prompt.jobId]: eventId }));
+          setToast('Job scheduled and added to Google Calendar.');
+        } catch {
+          setToast('Job is scheduled in Schedules. Google Calendar could not add it; reconnect and try again.');
+        }
+      } else {
+        setToast('Job scheduled. Connect Google Calendar in Schedules to add it there.');
+      }
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : 'The approved job could not be scheduled.');
+    }
+  };
 
   const persistDraft = async (requireEmail = false) => {
     if (draft.status === 'accepted') throw new Error('This accepted estimate is locked. Use a fixed-price change order for additional work.');
@@ -1229,6 +1457,8 @@ export function ContractorPlanner() {
   const approveEstimate = async (estimateId: string) => {
     if (!window.confirm('Has the customer approved the saved estimate?')) return;
     try {
+      let saved: SavedEstimate | null = null;
+      try { saved = await getSavedEstimate(estimateId); } catch { /* Approval can still be recorded if the draft cannot be reloaded. */ }
       const result = await approveEstimateInternally(estimateId, settings.estimatorName || 'Office approval');
       setDraft((current) => current.estimateId === estimateId ? { ...current, status: 'accepted', updatedAt: new Date().toISOString() } : current);
       setDraftDrawer(false);
@@ -1236,6 +1466,18 @@ export function ContractorPlanner() {
       setActivePanel('site');
       setToast(result.alreadyApproved ? `${result.estimateNumber} is already approved` : `${result.estimateNumber} approved. Choose a date and time in Field Work.`);
       await refreshEstimateInbox().catch(() => setEstimateError('Approval was saved. Reopen the planner to refresh the estimate inbox.'));
+      await refreshEstimateInbox();
+      if (draft.estimateId === estimateId) setDraft((current) => ({ ...current, status: 'accepted', updatedAt: new Date().toISOString() }));
+      setToast(result.alreadyApproved ? `${result.estimateNumber} is already approved` : `${result.estimateNumber} approved — choose a schedule date`);
+      if (!result.alreadyApproved) {
+        setDraftDrawer(false);
+        setSchedulePrompt({
+          jobId: result.jobId,
+          estimateNumber: result.estimateNumber,
+          jobTitle: saved?.draft.jobTitle ?? result.estimateNumber,
+          targetDate: saved?.draft.scheduleTerms.match(/Requested start date:\s*(\d{4}-\d{2}-\d{2})/)?.[1] ?? '',
+        });
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not record approval for this estimate.';
       setEstimateError(`Could not record estimate approval: ${message}`);
@@ -1285,13 +1527,19 @@ export function ContractorPlanner() {
 
   return (
     <div className="planner-app min-h-[100dvh] text-[#29231f]">
-      <header className="sticky top-0 z-40 border-b-4 border-[#64743b] bg-[#29231f] text-[#f4eee5] shadow-xl"><div className="mx-auto max-w-[1600px] px-3 sm:px-4 md:px-8"><div className="flex items-center justify-between gap-3 py-3.5"><div className="flex min-w-0 items-center gap-3"><div className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-sm bg-[#171914] p-1">{settings.logoDataUrl ? <img src={settings.logoDataUrl} alt="" className="size-full object-contain" /> : <HardHat size={23} />}</div><div className="min-w-0"><div className="max-w-[190px] truncate font-display text-[13px] font-bold uppercase tracking-[0.04em] leading-none sm:max-w-none sm:text-base sm:tracking-[0.1em] md:text-xl md:tracking-[0.12em]">{settings.companyName}</div><div className="mt-1 hidden items-center gap-2 font-mono text-[9px] uppercase tracking-wider text-[#b9afa2] sm:flex"><span>Landscaping · Stonework · Property Maintenance</span></div></div></div><div className="flex shrink-0 items-center gap-1.5 md:gap-2.5"><div className="hidden text-right lg:block"><div className="text-xs font-bold">This week</div><div className="font-mono text-[10px] text-[#b9afa2]">OFFICE + FIELD</div></div><button data-testid="button-print-page" type="button" onClick={() => printDocument('page')} className="icon-button-dark" aria-label="Print current page" title="Print current page"><Printer size={17} /></button><button data-testid="button-settings" type="button" onClick={() => setSettingsOpen((open) => !open)} className="icon-button-dark" aria-label="Open settings"><Settings2 size={18} /></button><button data-testid="button-mobile-menu" type="button" onClick={() => setMobileNav((open) => !open)} className="icon-button-dark md:hidden" aria-label="Toggle navigation">{mobileNav ? <PanelLeftClose size={20} /> : <Menu size={20} />}</button></div></div><nav className={`${mobileNav ? 'flex' : 'hidden'} planner-scrollbar -mx-1 min-w-0 gap-1 overflow-x-auto pb-0 md:flex`}>{TABS.map((tab) => { const Icon = tab.icon; return <button data-testid={`button-tab-${tab.id}`} type="button" key={tab.id} onClick={() => { setActivePanel(tab.id); setMobileNav(false); }} className={`flex shrink-0 items-center gap-1.5 rounded-t-md border-x-2 border-t-2 px-2.5 py-2.5 text-[11px] font-bold tracking-wide transition-colors sm:gap-2 sm:px-3 sm:text-xs lg:px-3.5 ${activePanel === tab.id ? 'border-[#29231f] bg-[#f4eee5] text-[#29231f]' : 'border-transparent bg-[#39322c] text-[#b9afa2] hover:bg-[#494037] hover:text-[#f4eee5]'}`}><Icon size={15} className={activePanel === tab.id ? 'text-[#64743b]' : ''} />{tab.label}</button>; })}</nav></div></header>
+      <header className="sticky top-0 z-40 border-b-4 border-[#64743b] bg-[#29231f] text-[#f4eee5] shadow-xl"><div className="mx-auto max-w-[1600px] px-3 sm:px-4 md:px-8"><div className="flex items-center justify-between gap-3 py-3.5"><div className="flex min-w-0 items-center gap-3"><div className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-sm bg-[#171914] p-1">{settings.logoDataUrl ? <img src={settings.logoDataUrl} alt="" className="size-full object-contain" /> : <HardHat size={23} />}</div><div className="min-w-0"><div className="max-w-[190px] truncate font-display text-[13px] font-bold uppercase tracking-[0.04em] leading-none sm:max-w-none sm:text-base sm:tracking-[0.1em] md:text-xl md:tracking-[0.12em]">{settings.companyName}</div><div className="mt-1 hidden items-center gap-2 font-mono text-[9px] uppercase tracking-wider text-[#b9afa2] sm:flex"><span>Landscaping · Stonework · Property Maintenance</span></div></div></div><div className="flex shrink-0 items-center gap-1.5 md:gap-2.5"><div className="hidden text-right lg:block"><div className="text-xs font-bold">{userName || 'This week'}</div><div className="font-mono text-[10px] text-[#b9afa2]">{userName ? (isOwner ? 'OWNER' : 'STAFF') : 'OFFICE + FIELD'}</div></div>{onSignOut && <button data-testid="button-sign-out" type="button" onClick={onSignOut} className="icon-button-dark" aria-label="Sign out" title="Sign out"><span className="text-xs">Sign out</span></button>}<button data-testid="button-print-page" type="button" onClick={() => printDocument('page')} className="icon-button-dark" aria-label="Print current page" title="Print current page"><Printer size={17} /></button><button data-testid="button-settings" type="button" onClick={() => setSettingsOpen((open) => !open)} className="icon-button-dark" aria-label="Open settings"><Settings2 size={18} /></button><button data-testid="button-mobile-menu" type="button" onClick={() => setMobileNav((open) => !open)} className="icon-button-dark md:hidden" aria-label="Toggle navigation">{mobileNav ? <PanelLeftClose size={20} /> : <Menu size={20} />}</button></div></div><nav className={`${mobileNav ? 'flex' : 'hidden'} planner-scrollbar -mx-1 min-w-0 gap-1 overflow-x-auto pb-0 md:flex`}>{TABS.map((tab) => { const Icon = tab.icon; return <button data-testid={`button-tab-${tab.id}`} type="button" key={tab.id} onClick={() => { setActivePanel(tab.id); setMobileNav(false); }} className={`flex shrink-0 items-center gap-1.5 rounded-t-md border-x-2 border-t-2 px-2.5 py-2.5 text-[11px] font-bold tracking-wide transition-colors sm:gap-2 sm:px-3 sm:text-xs lg:px-3.5 ${activePanel === tab.id ? 'border-[#29231f] bg-[#f4eee5] text-[#29231f]' : 'border-transparent bg-[#39322c] text-[#b9afa2] hover:bg-[#494037] hover:text-[#f4eee5]'}`}><Icon size={15} className={activePanel === tab.id ? 'text-[#64743b]' : ''} />{tab.label}</button>; })}</nav></div></header>
 
       {estimateError && <div data-testid="status-estimate-server-error" role="alert" className="mx-auto mt-3 w-[min(1544px,calc(100%-1.5rem))] rounded-sm border border-[#e4c98b] bg-[#fff8e7] px-4 py-3 text-sm text-[#6f4d0b]"><strong>Estimate sync needs attention.</strong> {estimateError} Saved estimates will be available once the app server can reach Field Command.</div>}
-      {activePanel === 'bid' ? <main className="print-estimate mx-auto flex w-full max-w-[1600px] justify-center p-3 pb-16 md:p-7 md:pb-20"><div className="grid w-full grid-cols-1 items-start gap-2 rounded-xl bg-[#29231f] p-2 shadow-2xl ring-1 ring-[#1f1b18] md:p-3 xl:grid-cols-2 xl:gap-3"><BidBuilder draft={draft} setDraft={setDraft} selectedCategory={selectedCategory} setSelectedCategory={setSelectedCategory} /><EstimateSummary draft={draft} settings={settings} setDraft={setDraft} onSave={() => void saveDraft()} onEmail={() => void emailEstimate()} onPrintEstimate={() => printDocument('estimate')} onDownloadEstimate={() => void downloadEstimate()} onDownloadAgreement={() => void downloadAgreement()} onOpenDrafts={() => setDraftDrawer(true)} isSaving={isSavingEstimate} isSending={isSendingEstimate} /></div></main> : activePanel === 'timesheets' ? <TimesheetsPanel entries={timesheets} setEntries={setTimesheets} jobs={jobs} companyName={settings.companyName} logoSrc={settings.logoDataUrl} onPrint={() => printDocument('timesheets')} onDownload={downloadTimesheets} /> : <OperationsPanel approvedJobId={approvedJobId} panel={activePanel} companyName={settings.companyName} logoSrc={settings.logoDataUrl} />}
-      {activePanel === 'bid' && <div className="customer-estimate-only" dangerouslySetInnerHTML={{ __html: estimateDocumentMarkup(draft, settings) }} />}
+      {activePanel === 'bid' ? <main className="print-estimate mx-auto flex w-full max-w-[1600px] justify-center p-3 pb-16 md:p-7 md:pb-20"><div className="grid w-full grid-cols-1 items-start gap-2 rounded-xl bg-[#29231f] p-2 shadow-2xl ring-1 ring-[#1f1b18] md:p-3 xl:grid-cols-2 xl:gap-3"><BidBuilder draft={draft} setDraft={setDraft} selectedCategory={selectedCategory} setSelectedCategory={setSelectedCategory} /><EstimateSummary draft={draft} settings={settings} setDraft={setDraft} onSave={() => void saveDraft()} onEmail={() => void emailEstimate()} onPrintEstimate={() => printDocument('estimate')} onDownloadEstimate={() => void downloadEstimate()} onDownloadAgreement={() => void downloadAgreement()} onOpenDrafts={() => setDraftDrawer(true)} isSaving={isSavingEstimate} isSending={isSendingEstimate} /></div></main> : activePanel === 'timesheets' ? <TimesheetsPanel entries={timesheets} setEntries={setTimesheets} jobs={jobs} companyName={settings.companyName} logoSrc={settings.logoDataUrl} onPrint={() => printDocument('timesheets')} onDownload={downloadTimesheets} /> : <OperationsPanel approvedJobId={approvedJobId} panel={activePanel} companyName={settings.companyName} logoSrc={settings.logoDataUrl} onOpenClients={() => setActivePanel('clients')} />}
+      <header className="sticky top-0 z-40 border-b-4 border-[#64743b] bg-[#29231f] text-[#f4eee5] shadow-xl"><div className="mx-auto max-w-[1600px] px-3 sm:px-4 md:px-8"><div className="flex items-center justify-between gap-3 py-3.5"><div className="flex min-w-0 items-center gap-3"><div className="flex h-12 w-20 shrink-0 items-center justify-center overflow-hidden rounded-sm bg-white p-0.5">{settings.logoDataUrl ? <img src={settings.logoDataUrl} alt={`${settings.companyName} logo`} className="size-full object-contain" /> : <HardHat size={23} />}</div><div className="min-w-0"><div className="max-w-[190px] truncate font-display text-[13px] font-bold uppercase tracking-[0.04em] leading-none sm:max-w-none sm:text-base sm:tracking-[0.1em] md:text-xl md:tracking-[0.12em]">{settings.companyName}</div></div></div><div className="flex min-w-0 items-center gap-1.5 md:gap-2.5"><span data-testid="status-api-reachability" role="status" className="hidden items-center gap-1.5 rounded-sm border border-white/10 px-2 py-1 font-mono text-[9px] uppercase tracking-wide text-[#d9d0c6] sm:flex"><span className={`size-1.5 rounded-full ${health.isError ? 'bg-[#d9786d]' : health.isSuccess ? 'bg-[#a9c47a]' : 'bg-[#d6b468]'}`} />{health.isError ? 'API offline' : health.isSuccess ? 'API connected' : 'Checking API'}</span><div className="hidden max-w-32 truncate text-right sm:block"><div data-testid="text-staff-identity" className="text-xs font-bold">{userName}</div><div className="font-mono text-[9px] text-[#b9afa2]">{isOwner ? 'OWNER' : 'STAFF'} · {settings.companyName.split(' ')[0].toUpperCase()}</div></div><span data-testid="text-staff-identity-mobile" className="max-w-[76px] truncate text-right text-[10px] font-semibold sm:hidden">{userName}</span><button data-testid="button-sign-out" type="button" onClick={onSignOut} className="icon-button-dark" aria-label="Sign out" title="Sign out"><LogOut size={16} /></button><button data-testid="button-print-page" type="button" onClick={() => printDocument('page')} className="icon-button-dark" aria-label="Print current page" title="Print current page"><Printer size={17} /></button><button data-testid="button-settings" type="button" onClick={() => setSettingsOpen((open) => !open)} className="icon-button-dark" aria-label="Open settings"><Settings2 size={18} /></button><button data-testid="button-mobile-menu" type="button" onClick={() => setMobileNav((open) => !open)} className="icon-button-dark md:hidden" aria-label="Toggle navigation">{mobileNav ? <PanelLeftClose size={20} /> : <Menu size={20} />}</button></div></div><nav className={`${mobileNav ? 'flex' : 'hidden'} planner-scrollbar -mx-1 min-w-0 gap-1 overflow-x-auto pb-0 md:flex`}>{TABS.map((tab) => { const Icon = tab.icon; return <button data-testid={`button-tab-${tab.id}`} type="button" key={tab.id} onClick={() => { setActivePanel(tab.id); setMobileNav(false); }} className={`flex shrink-0 items-center gap-1.5 rounded-t-md border-x-2 border-t-2 px-2.5 py-2.5 text-[11px] font-bold tracking-wide transition-colors sm:gap-2 sm:px-3 sm:text-xs lg:px-3.5 ${activePanel === tab.id ? 'border-[#29231f] bg-[#f4eee5] text-[#29231f]' : 'border-transparent bg-[#39322c] text-[#b9afa2] hover:bg-[#494037] hover:text-[#f4eee5]'}`}><Icon size={15} className={activePanel === tab.id ? 'text-[#64743b]' : ''} />{tab.label}</button>; })}</nav></div></header>
 
-      {settingsOpen && <div className="fixed right-4 top-[74px] z-50 w-[min(340px,calc(100vw-2rem))] rounded-sm border border-[#554a40] bg-[#f4eee5] p-4 shadow-2xl"><div className="flex items-center justify-between"><div><div className="label-caps text-[#64743b]">Personalization</div><h2 className="font-display text-lg font-bold">Desk details</h2></div><button data-testid="button-close-settings" type="button" onClick={() => setSettingsOpen(false)} className="icon-button"><X size={16} /></button></div><label className="mt-4 block"><span className="label-caps">Company name</span><input data-testid="input-company-name" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.companyName} onChange={(event) => setSettings((current) => ({ ...current, companyName: event.target.value }))} /></label><label className="mt-3 block"><span className="label-caps">Estimator initials</span><input data-testid="input-estimator-name" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.estimatorName} onChange={(event) => setSettings((current) => ({ ...current, estimatorName: event.target.value }))} /></label><label className="mt-3 block"><span className="label-caps">Default overhead</span><select data-testid="select-default-overhead" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.defaultOverhead} onChange={(event) => setSettings((current) => ({ ...current, defaultOverhead: Number(event.target.value) }))}>{[10, 15, 18, 22, 25].map((value) => <option key={value} value={value}>{value}%</option>)}</select></label><div className="mt-4 border-t border-[#d3cbc0] pt-3"><span className="label-caps">Company logo</span><div className="mt-2 flex items-center gap-3">{settings.logoDataUrl ? <img src={settings.logoDataUrl} alt="Current company logo" className="size-12 rounded-sm border border-[#d3cbc0] bg-white object-contain p-1" /> : <div className="flex size-12 items-center justify-center rounded-sm border border-dashed border-[#b9afa2] text-[#a39990]"><Plus size={18} /></div>}<label className="action-secondary flex-1 cursor-pointer justify-center"><Upload size={14} /> {settings.logoDataUrl ? 'Replace logo' : 'Add logo'}<input data-testid="input-company-logo" type="file" accept="image/png,image/jpeg,image/svg+xml,image/webp" onChange={handleLogoUpload} className="sr-only" /></label></div>{settings.logoDataUrl && <button data-testid="button-remove-logo" type="button" onClick={() => setSettings((current) => ({ ...current, logoDataUrl: '' }))} className="mt-2 text-xs font-bold text-[#a32e29] hover:underline">Remove logo</button>}</div><div className="mt-4 border-t border-[#d3cbc0] pt-3 font-mono text-[10px] uppercase tracking-wider text-[#8e8176]">Personalization saved locally in this browser</div></div>}
+      {estimateError && <div data-testid="status-estimate-server-error" role="alert" className="mx-auto mt-3 w-[min(1544px,calc(100%-1.5rem))] rounded-sm border border-[#e4c98b] bg-[#fff8e7] px-4 py-3 text-sm text-[#6f4d0b]"><strong>Estimate sync needs attention.</strong> {estimateError} Saved estimates will be available once the app server can reach Field Command.</div>}
+      {activePanel === 'bid' ? <main className="print-estimate mx-auto flex w-full max-w-[1600px] justify-center p-3 pb-16 md:p-7 md:pb-20"><div className="grid w-full grid-cols-1 items-start gap-2 rounded-xl bg-[#29231f] p-2 shadow-2xl ring-1 ring-[#1f1b18] md:p-3 xl:grid-cols-2 xl:gap-3"><BidBuilder draft={draft} setDraft={setDraft} selectedCategory={selectedCategory} setSelectedCategory={setSelectedCategory} /><EstimateSummary draft={draft} settings={settings} setDraft={setDraft} onSave={() => void saveDraft()} onEmail={() => void emailEstimate()} onPrintEstimate={() => printDocument('estimate')} onDownloadEstimate={() => void downloadEstimate()} onDownloadAgreement={() => void downloadAgreement()} onOpenDrafts={() => setDraftDrawer(true)} isSaving={isSavingEstimate} isSending={isSendingEstimate} /></div></main> : activePanel === 'timesheets' ? <TimesheetsPanel entries={timesheets} setEntries={setTimesheets} jobs={jobs} companyName={settings.companyName} logoSrc={settings.logoDataUrl} onPrint={() => printDocument('timesheets')} onDownload={downloadTimesheets} /> : <OperationsPanel panel={activePanel} companyName={settings.companyName} logoSrc={settings.logoDataUrl} googleConnected={googleCalendar.connected} googleStatus={googleCalendar.status} googleEventIds={googleEventIds} onConnectGoogle={() => void googleCalendar.connect()} onAddGoogleEvent={(job) => void addJobToGoogleCalendar(job)} />}
+      {activePanel === 'bid' && <div className="customer-estimate-only" dangerouslySetInnerHTML={{ __html: estimateDocumentMarkup(draft, settings) }} />}
+      {schedulePrompt && <ScheduleApprovalDialog prompt={schedulePrompt} onClose={() => setSchedulePrompt(null)} onSchedule={(date) => void scheduleApprovedJobForDate(date)} />}
+
+      {settingsOpen && <div className="fixed right-4 top-[74px] z-50 w-[min(340px,calc(100vw-2rem))] rounded-sm border border-[#554a40] bg-[#f4eee5] p-4 shadow-2xl"><div className="flex items-center justify-between"><div><div className="label-caps text-[#64743b]">Personalization</div><h2 className="font-display text-lg font-bold">Desk details</h2></div><button data-testid="button-close-settings" type="button" onClick={() => setSettingsOpen(false)} className="icon-button"><X size={16} /></button></div><label className="mt-4 block"><span className="label-caps">Company name</span><input data-testid="input-company-name" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.companyName} onChange={(event) => setSettings((current) => ({ ...current, companyName: event.target.value }))} /></label><label className="mt-3 block"><span className="label-caps">Estimator initials</span><input data-testid="input-estimator-name" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.estimatorName} onChange={(event) => setSettings((current) => ({ ...current, estimatorName: event.target.value }))} /></label><label className="mt-3 block"><span className="label-caps">Default overhead</span><select data-testid="select-default-overhead" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.defaultOverhead} onChange={(event) => setSettings((current) => ({ ...current, defaultOverhead: Number(event.target.value) }))}>{[10, 15, 18, 22, 25].map((value) => <option key={value} value={value}>{value}%</option>)}</select></label><div className="mt-4 border-t border-[#d3cbc0] pt-3"><span className="label-caps">Company logo</span><div className="mt-2 flex items-center gap-3">{settings.logoDataUrl ? <img src={settings.logoDataUrl} alt="Current company logo" className="size-12 rounded-sm border border-[#d3cbc0] bg-white object-contain p-1" /> : <div className="flex size-12 items-center justify-center rounded-sm border border-dashed border-[#b9afa2] text-[#a39990]"><Plus size={18} /></div>}<label className="action-secondary flex-1 cursor-pointer justify-center"><Upload size={14} /> {settings.logoDataUrl ? 'Replace logo' : 'Add logo'}<input data-testid="input-company-logo" type="file" accept="image/png,image/jpeg,image/svg+xml,image/webp" onChange={handleLogoUpload} className="sr-only" /></label></div>{settings.logoDataUrl && <button data-testid="button-remove-logo" type="button" onClick={() => setSettings((current) => ({ ...current, logoDataUrl: '' }))} className="mt-2 text-xs font-bold text-[#a32e29] hover:underline">Remove logo</button>}</div><StaffInvitationSettings isOwner={isOwner} /><div className="mt-4 border-t border-[#d3cbc0] pt-3 font-mono text-[10px] uppercase tracking-wider text-[#8e8176]">Personalization saved locally in this browser</div></div>}
+      {settingsOpen && <div className="fixed right-4 top-[74px] z-50 max-h-[calc(100dvh-90px)] w-[min(340px,calc(100vw-2rem))] overflow-y-auto rounded-sm border border-[#554a40] bg-[#f4eee5] p-4 shadow-2xl"><div className="flex items-center justify-between"><div><div className="label-caps text-[#64743b]">Personalization</div><h2 className="font-display text-lg font-bold">Desk details</h2></div><button data-testid="button-close-settings" type="button" onClick={() => setSettingsOpen(false)} className="icon-button"><X size={16} /></button></div><label className="mt-4 block"><span className="label-caps">Company name</span><input data-testid="input-company-name" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.companyName} onChange={(event) => setSettings((current) => ({ ...current, companyName: event.target.value }))} /></label><label className="mt-3 block"><span className="label-caps">Estimator initials</span><input data-testid="input-estimator-name" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.estimatorName} onChange={(event) => setSettings((current) => ({ ...current, estimatorName: event.target.value }))} /></label><label className="mt-3 block"><span className="label-caps">Default overhead</span><select data-testid="select-default-overhead" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.defaultOverhead} onChange={(event) => setSettings((current) => ({ ...current, defaultOverhead: Number(event.target.value) }))}>{[10, 15, 18, 22, 25].map((value) => <option key={value} value={value}>{value}%</option>)}</select></label><div className="mt-4 border-t border-[#d3cbc0] pt-3"><span className="label-caps">Company logo</span><div className="mt-2 flex items-center gap-3">{settings.logoDataUrl ? <img src={settings.logoDataUrl} alt="Current company logo" className="size-12 rounded-sm border border-[#d3cbc0] bg-white object-contain p-1" /> : <div className="flex size-12 items-center justify-center rounded-sm border border-dashed border-[#b9afa2] text-[#a39990]"><Plus size={18} /></div>}<label className="action-secondary flex-1 cursor-pointer justify-center"><Upload size={14} /> {settings.logoDataUrl ? 'Replace logo' : 'Add logo'}<input data-testid="input-company-logo" type="file" accept="image/png,image/jpeg,image/svg+xml,image/webp" onChange={handleLogoUpload} className="sr-only" /></label></div>{settings.logoDataUrl && <button data-testid="button-remove-logo" type="button" onClick={() => setSettings((current) => ({ ...current, logoDataUrl: '' }))} className="mt-2 text-xs font-bold text-[#a32e29] hover:underline">Remove logo</button>}</div><StaffInvitationSettings isOwner={isOwner} /><div className="mt-4 border-t border-[#d3cbc0] pt-3 font-mono text-[10px] uppercase tracking-wider text-[#8e8176]">Personalization saved locally in this browser</div></div>}
       {draftDrawer && <DraftDrawer estimates={managedEstimates} currentId={draft.estimateId ?? ''} isLoading={isEstimateLoading} error={estimateError} onClose={() => setDraftDrawer(false)} onOpen={(estimateId) => void openEstimate(estimateId)} onNew={newEstimate} onApprove={approveEstimate} />}
       {toast && <div data-testid="status-toast" role="status" className="fixed bottom-5 left-1/2 z-[60] -translate-x-1/2 rounded-sm bg-[#29231f] px-4 py-3 font-mono text-xs font-bold text-[#f4eee5] shadow-xl">{toast}</div>}
     </div>

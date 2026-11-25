@@ -1,6 +1,6 @@
-# [Project name]
+# County Line Workdesk
 
-_Replace the heading above with the project's name, and this line with one sentence describing what this app does for users._
+Private field-service operations dashboard for customers, estimates, jobs, appointments, and Google Calendar-connected service calls.
 
 ## Run & Operate
 
@@ -8,8 +8,11 @@ _Replace the heading above with the project's name, and this line with one sente
 - `pnpm run typecheck` — full typecheck across all packages
 - `pnpm run build` — typecheck + build all packages
 - `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
+- `pnpm --filter @workspace/db exec drizzle-kit migrate` — apply committed Drizzle migrations to the configured database
 - `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
-- Required env: `DATABASE_URL` — Postgres connection string
+- Required server env: `DATABASE_URL`, `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`
+- Required frontend env: `VITE_CLERK_PUBLISHABLE_KEY`, `VITE_GOOGLE_CLIENT_ID`
+- Optional env: `VITE_CLERK_PROXY_URL`, `PUBLIC_APP_URL`, `BUSINESS_TIME_ZONE` (defaults to `America/Chicago`), and SMTP settings for estimate email
 
 ## Stack
 
@@ -30,7 +33,7 @@ _Populate as you build — non-obvious choices a reader couldn't infer from the 
 
 ## Product
 
-_Describe the high-level user-facing capabilities of this app once they exist._
+The app provides staff-only customer and job operations, estimate workflows, service-call appointments, Clerk invitations, and browser-based Google Calendar event creation for scheduled jobs.
 
 ## User preferences
 
@@ -38,7 +41,9 @@ _Populate as you build — explicit user instructions worth remembering across s
 
 ## Gotchas
 
-_Populate as you build — sharp edges, "always run X before Y" rules._
+- Google Calendar requires a configured OAuth client, Calendar API enabled, and authorized JavaScript origins for both Preview and the published app.
+- Invitation redirects use `PUBLIC_APP_URL` when set; otherwise they derive the forwarded public origin from the request.
+- Apply migration `0003_internal_estimate_approval` to the same database used by the deployed API before releasing estimate approval changes.
 
 ## Pointers
 
