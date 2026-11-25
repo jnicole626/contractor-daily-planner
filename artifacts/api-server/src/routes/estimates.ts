@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { Router, type IRouter, type Request, type Response } from "express";
+import { requireStaffAccess } from "../middlewares/staffAuth";
 import { z } from "zod/v4";
 import { sendEstimateEmail } from "../lib/mailer";
 import { createEstimateAttachments } from "../lib/estimate-documents";
@@ -49,7 +50,7 @@ const estimateInputSchema = z.object({
   scopeSummary: z.string().trim().min(1).max(10_000),
   exclusions: z.string().max(10_000).default(""),
   assumptions: z.string().max(10_000).default(""),
-  lineItems: z.array(lineItemSchema).min(1).max(100),
+  lineItems: z.array(lineItemSchema).max(100),
   discountCents: z.number().int().nonnegative().max(100_000_000_000).default(0),
   taxRatePercent: z.number().min(0).max(100).default(0),
   depositType: z.enum(["none", "fixed", "percent"]).default("none"),
@@ -70,41 +71,6 @@ const declineSchema = z.object({
   reason: z.string().trim().max(2_000).optional().default(""),
 });
 
-const scheduleSchema = z.object({
-  scheduledStart: z.string().datetime({ offset: true }),
-  scheduledEnd: z.string().datetime({ offset: true }),
-  assignedCrew: z.string().trim().max(180).default(""),
-  teamMemberIds: z.array(z.string().uuid()).max(20).default([]),
-  dispatchNotes: z.string().max(2_000).default(""),
-}).refine((value) => new Date(value.scheduledEnd) > new Date(value.scheduledStart), {
-  path: ["scheduledEnd"],
-  message: "The scheduled end must be after the start.",
-});
-
-function businessTimeParts(value: Date) {
-  const timeZone = process.env.BUSINESS_TIME_ZONE?.trim() || "America/Chicago";
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    weekday: "short",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(value);
-  const byType = Object.fromEntries(parts.map((part) => [part.type, part.value]));
-  const weekdays: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
-  const weekday = weekdays[byType.weekday ?? ""];
-  if (weekday === undefined || !byType.hour || !byType.minute) throw new Error("Could not interpret the selected time in the business time zone.");
-  return {
-    weekday,
-    minutes: Number(byType.hour) * 60 + Number(byType.minute),
-    dateKey: `${byType.year}-${byType.month}-${byType.day}`,
-    timeZone,
-  };
-}
-
 type EstimateInput = z.infer<typeof estimateInputSchema>;
 
 function sendError(res: Response, status: number, message: string) {
@@ -117,8 +83,8 @@ function calculateTotals(input: EstimateInput) {
     lineTotalCents: Math.round(item.quantity * item.unitPriceCents),
   }));
   const subtotalCents = lineItems.reduce((sum, item) => sum + item.lineTotalCents, 0);
-  if (!Number.isSafeInteger(subtotalCents) || subtotalCents <= 0) {
-    throw new Error("Estimate subtotal is outside the supported range or is zero.");
+  if (!Number.isSafeInteger(subtotalCents)) {
+    throw new Error("Estimate subtotal is outside the supported range.");
   }
   const discountCents = Math.min(subtotalCents, input.discountCents);
   const taxCents = Math.round(((subtotalCents - discountCents) * input.taxRatePercent) / 100);
@@ -494,11 +460,13 @@ router.post("/estimates/:estimateId/approve", async (req: Request, res: Response
       if (!current) throw new Error("ESTIMATE_NOT_FOUND");
       if (current.versionStatus === "accepted") return { alreadyApproved: true, ...current };
       if (!["draft", "sent", "viewed"].includes(current.versionStatus)) throw new Error("ESTIMATE_NOT_APPROVABLE");
+      if (current.totalCents <= 0) throw new Error("ESTIMATE_PRICE_REQUIRED");
       const acceptedAt = new Date();
       const acceptanceTermsSnapshot = JSON.stringify({ source: "internal_office_approval", approvedBy: approverName, approvedAt: acceptedAt.toISOString(), estimateNumber: current.estimateNumber, totalCents: current.totalCents });
-      await tx.update(estimateVersions).set({ status: "accepted", acceptedAt, acceptedByName: approverName, acceptedByEmail: null, acceptanceTermsSnapshot })
+      const [approved] = await tx.update(estimateVersions).set({ status: "accepted", acceptedAt, acceptedByName: approverName, acceptedByEmail: null, acceptanceMethod: "internal_office_approval", acceptanceTermsSnapshot })
         .where(and(eq(estimateVersions.id, current.versionId), inArray(estimateVersions.status, ["draft", "sent", "viewed"])))
         .returning({ id: estimateVersions.id });
+      if (!approved) throw new Error("ESTIMATE_NOT_APPROVABLE");
       await tx.update(estimates).set({ status: "accepted" }).where(eq(estimates.id, estimateId));
       await tx.update(jobs).set({ status: "approved" }).where(eq(jobs.id, current.jobId));
       return { alreadyApproved: false, ...current, approvedAt: acceptedAt.toISOString(), approverName };
@@ -506,6 +474,7 @@ router.post("/estimates/:estimateId/approve", async (req: Request, res: Response
     return res.json(result);
   } catch (error) {
     if (error instanceof Error && error.message === "ESTIMATE_NOT_FOUND") return sendError(res, 404, "Estimate not found.");
+    if (error instanceof Error && error.message === "ESTIMATE_PRICE_REQUIRED") return sendError(res, 409, "Add a price to the estimate and save it before recording approval.");
     if (error instanceof Error && error.message === "ESTIMATE_NOT_APPROVABLE") return sendError(res, 409, "Only a draft or emailed estimate can be approved.");
     req.log?.error({ error }, "Failed to approve estimate internally");
     return sendError(res, 500, "Could not record approval for this estimate.");
@@ -700,6 +669,7 @@ router.post("/estimates/:estimateId/send", async (req: Request, res: Response) =
       if (!["draft", "sent", "viewed"].includes(current.versionStatus)) {
         return { error: "This estimate version is no longer open for email delivery.", status: 409 as const };
       }
+      if (current.totalCents <= 0) return { error: "Add a price to the estimate and save it before sending.", status: 409 as const };
       if (!current.customerEmail) return { error: "Add a customer email address before sending this estimate.", status: 400 as const };
 
       const propertyAddress = [current.propertyAddressLine1, current.propertyAddressLine2, current.propertyCity, current.propertyRegion, current.propertyPostalCode].filter(Boolean).join(", ");

@@ -9,6 +9,7 @@ const router: IRouter = Router();
 router.use(healthRouter);
 router.use(staffRouter);
 router.use(estimatesRouter);
+router.use(staffRouter);
 router.use(operationsRouter);
 
 export default router;

@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { Router, type IRouter, type Request, type Response } from "express";
+import { requireStaffAccess } from "../middlewares/staffAuth";
 import { z } from "zod/v4";
 import { requireStaffAccess } from "../middlewares/staffAuth";
 import {
@@ -405,6 +406,34 @@ router.post("/jobs", async (req, res) => {
     return res.status(201).json({ job });
   } catch (error) {
     return handleError(req, res, error, "Could not create job.");
+  }
+});
+
+const jobScheduleSchema = z.object({
+  scheduledStart: z.string().datetime({ offset: true }),
+  scheduledEnd: z.string().datetime({ offset: true }),
+}).refine((value) => new Date(value.scheduledEnd) > new Date(value.scheduledStart));
+
+router.post("/jobs/:jobId/schedule", async (req, res) => {
+  const jobId = param(req, res, "jobId");
+  if (!jobId) return;
+  const parsed = jobScheduleSchema.safeParse(req.body);
+  if (!parsed.success) return fail(res, 400, "Choose a start time and a later end time.");
+
+  try {
+    const scheduledStart = new Date(parsed.data.scheduledStart);
+    const scheduledEnd = new Date(parsed.data.scheduledEnd);
+    const { dateKey } = businessTimeParts(scheduledStart);
+    if (dateKey !== businessTimeParts(scheduledEnd).dateKey) {
+      return fail(res, 400, "The job must start and end on the same business day.");
+    }
+    const [job] = await db.update(jobs).set({
+      status: "scheduled", scheduledStart, scheduledEnd, serviceDate: dateKey,
+    }).where(and(eq(jobs.id, jobId), eq(jobs.status, "approved"))).returning();
+    if (!job) return fail(res, 409, "This job is no longer waiting to be scheduled. Refresh the job list.");
+    return res.json({ job });
+  } catch (error) {
+    return handleError(req, res, error, "Could not schedule this job.");
   }
 });
 

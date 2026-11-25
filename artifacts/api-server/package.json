@@ -11,6 +11,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@clerk/express": "^2.1.97",
     "@clerk/express": "^2.1.96",
     "@clerk/shared": "^4.48.3",
     "@swc/helpers": "0.5.23",
