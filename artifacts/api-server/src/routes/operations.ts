@@ -3,6 +3,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { Router, type IRouter, type Request, type Response } from "express";
 import { requireStaffAccess } from "../middlewares/staffAuth";
 import { z } from "zod/v4";
+import { requireStaffAccess } from "../middlewares/staffAuth";
 import {
   changeOrders,
   customers,
@@ -260,7 +261,10 @@ router.post("/customers", async (req, res) => {
       }).returning();
       return { customer, property };
     });
-    return res.status(201).json(result);
+    return res.status(201).json({
+      customer: { ...result.customer, properties: [result.property] },
+      property: result.property,
+    });
   } catch (error) {
     return handleError(req, res, error, "Could not create customer.");
   }
@@ -516,7 +520,8 @@ router.post("/jobs/:jobId/start", async (req, res) => {
   try {
     const job = await db.transaction(async (tx) => {
       const [updated] = await tx.update(jobs).set({ status: "in_progress" })
-        .where(and(eq(jobs.id, jobId), inArray(jobs.status, ["approved", "scheduled"]))).returning();
+        .where(and(eq(jobs.id, jobId), inArray(jobs.status, ["approved", "scheduled"])))
+        .returning({ id: jobs.id, status: jobs.status });
       if (!updated) throw new RouteError(409, "Only approved or scheduled jobs can be started.");
       return updated;
     });
@@ -541,6 +546,7 @@ const jobUpdateSchema = z.object({
   fixedPriceCents: z.number().int().positive().max(1_000_000_000).nullable().optional(),
   currency: currencySchema.optional(),
   serviceDate: dateOnlySchema.nullable().optional(),
+  status: z.literal("scheduled").optional(),
   assignedCrew: nullableText,
   dispatchNotes: nullableText,
   internalNotes: nullableText,

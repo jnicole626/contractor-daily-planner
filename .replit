@@ -1,4 +1,4 @@
-modules = ["nodejs-24"]
+modules = ["nodejs-24", "postgresql-16", "python-base-3.13"]
 
 [deployment]
 router = "application"
@@ -18,3 +18,19 @@ expertMode = true
 [postMerge]
 path = "scripts/post-merge.sh"
 timeoutMs = 20000
+
+[objectStorage]
+defaultBucketID = "replit-objstore-00b62520-15e5-4504-9465-849a85586c3c"
+
+[userenv]
+
+[userenv.development]
+CLERK_OWNER_EMAIL = "jennsmith9221@gmail.com"
+
+[userenv.shared]
+
+[userenv.production]
+CLERK_OWNER_EMAIL = "solostoneservices@gmail.com"
+
+[nix]
+channel = "stable-25_05"

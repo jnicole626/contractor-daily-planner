@@ -145,6 +145,10 @@ export function scheduleApprovedJob(jobId: string, scheduledStart: string, sched
   return request<{ job: JobRecord }>(`/api/jobs/${encodeURIComponent(jobId)}/schedule`, {
     method: 'POST',
     body: JSON.stringify({ scheduledStart, scheduledEnd }),
+export function scheduleApprovedJob(jobId: string, serviceDate: string) {
+  return request<{ job: JobRecord }>(`/api/jobs/${encodeURIComponent(jobId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ serviceDate, status: 'scheduled' }),
   });
 }
 

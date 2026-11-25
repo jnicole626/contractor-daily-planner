@@ -7,10 +7,12 @@
     "dev": "export NODE_ENV=development && pnpm run build && pnpm run start",
     "build": "node ./build.mjs",
     "start": "node --enable-source-maps ./dist/index.mjs",
+    "invite-owner": "node ./scripts/invite-owner.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
     "@clerk/express": "^2.1.97",
+    "@clerk/express": "^2.1.96",
     "@clerk/shared": "^4.48.3",
     "@swc/helpers": "0.5.23",
     "@types/nodemailer": "^8.0.2",
