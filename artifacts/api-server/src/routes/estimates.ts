@@ -2,8 +2,8 @@ import { randomBytes } from "node:crypto";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { Router, type IRouter, type Request, type Response } from "express";
 import { z } from "zod/v4";
-import { requirePrivateAuth } from "../lib/private-auth";
-import { sendEstimateApprovalEmail } from "../lib/mailer";
+import { sendEstimateEmail } from "../lib/mailer";
+import { createEstimateAttachments } from "../lib/estimate-documents";
 import {
   customers,
   db,
@@ -47,7 +47,7 @@ const estimateInputSchema = z.object({
   scopeSummary: z.string().trim().min(1).max(10_000),
   exclusions: z.string().max(10_000).default(""),
   assumptions: z.string().max(10_000).default(""),
-  lineItems: z.array(lineItemSchema).min(1).max(100),
+  lineItems: z.array(lineItemSchema).max(100),
   discountCents: z.number().int().nonnegative().max(100_000_000_000).default(0),
   taxRatePercent: z.number().min(0).max(100).default(0),
   depositType: z.enum(["none", "fixed", "percent"]).default("none"),
@@ -68,41 +68,6 @@ const declineSchema = z.object({
   reason: z.string().trim().max(2_000).optional().default(""),
 });
 
-const scheduleSchema = z.object({
-  scheduledStart: z.string().datetime({ offset: true }),
-  scheduledEnd: z.string().datetime({ offset: true }),
-  assignedCrew: z.string().trim().max(180).default(""),
-  teamMemberIds: z.array(z.string().uuid()).max(20).default([]),
-  dispatchNotes: z.string().max(2_000).default(""),
-}).refine((value) => new Date(value.scheduledEnd) > new Date(value.scheduledStart), {
-  path: ["scheduledEnd"],
-  message: "The scheduled end must be after the start.",
-});
-
-function businessTimeParts(value: Date) {
-  const timeZone = process.env.BUSINESS_TIME_ZONE?.trim() || "America/Chicago";
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    weekday: "short",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(value);
-  const byType = Object.fromEntries(parts.map((part) => [part.type, part.value]));
-  const weekdays: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
-  const weekday = weekdays[byType.weekday ?? ""];
-  if (weekday === undefined || !byType.hour || !byType.minute) throw new Error("Could not interpret the selected time in the business time zone.");
-  return {
-    weekday,
-    minutes: Number(byType.hour) * 60 + Number(byType.minute),
-    dateKey: `${byType.year}-${byType.month}-${byType.day}`,
-    timeZone,
-  };
-}
-
 type EstimateInput = z.infer<typeof estimateInputSchema>;
 
 function sendError(res: Response, status: number, message: string) {
@@ -115,8 +80,8 @@ function calculateTotals(input: EstimateInput) {
     lineTotalCents: Math.round(item.quantity * item.unitPriceCents),
   }));
   const subtotalCents = lineItems.reduce((sum, item) => sum + item.lineTotalCents, 0);
-  if (!Number.isSafeInteger(subtotalCents) || subtotalCents <= 0) {
-    throw new Error("Estimate subtotal is outside the supported range or is zero.");
+  if (!Number.isSafeInteger(subtotalCents)) {
+    throw new Error("Estimate subtotal is outside the supported range.");
   }
   const discountCents = Math.min(subtotalCents, input.discountCents);
   const taxCents = Math.round(((subtotalCents - discountCents) * input.taxRatePercent) / 100);
@@ -132,10 +97,6 @@ function calculateTotals(input: EstimateInput) {
   return { lineItems, subtotalCents, discountCents, taxCents, totalCents, depositValue, depositDueCents };
 }
 
-function newPublicToken() {
-  return randomBytes(32).toString("base64url");
-}
-
 function makeJobNumber() {
   return `SS-${new Date().getFullYear()}-${randomBytes(3).toString("hex").toUpperCase()}`;
 }
@@ -144,15 +105,10 @@ function makeEstimateNumber() {
   return `EST-${new Date().getFullYear()}-${randomBytes(3).toString("hex").toUpperCase()}`;
 }
 
-function getApprovalPath(token: string) {
-  return `/approval/${encodeURIComponent(token)}`;
-}
-
 async function createEstimate(input: EstimateInput, res: Response) {
   const totals = calculateTotals(input);
   const now = new Date();
   const isSending = input.intent === "send";
-  const publicToken = isSending ? newPublicToken() : null;
 
   const result = await db.transaction(async (tx) => {
     let customerId: string | undefined;
@@ -245,7 +201,6 @@ async function createEstimate(input: EstimateInput, res: Response) {
       depositDueCents: totals.depositDueCents,
       fixedPriceStatement: FIXED_PRICE_STATEMENT,
       sentAt: isSending ? now : null,
-      publicToken,
     }).returning({ id: estimateVersions.id });
 
     await tx.update(estimates).set({ currentVersionId: version.id }).where(eq(estimates.id, estimate.id));
@@ -257,7 +212,6 @@ async function createEstimate(input: EstimateInput, res: Response) {
       jobNumber: job.jobNumber,
       status: isSending ? "sent" : "draft",
       totalCents: totals.totalCents,
-      approvalPath: publicToken ? getApprovalPath(publicToken) : null,
     };
   });
 
@@ -279,8 +233,16 @@ async function updateDraftEstimate(estimateId: string, input: EstimateInput, res
 
   const now = new Date();
   const isSending = input.intent === "send";
-  const publicToken = isSending ? newPublicToken() : null;
   const result = await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT ${estimates.id} FROM ${estimates} WHERE ${estimates.id} = ${estimateId} FOR UPDATE`);
+    const [lockedEstimate] = await tx.select({ id: estimates.id, currentVersionId: estimates.currentVersionId })
+      .from(estimates).where(eq(estimates.id, estimateId)).limit(1);
+    if (!lockedEstimate || lockedEstimate.currentVersionId !== version.id) throw new Error("ESTIMATE_VERSION_CHANGED");
+    await tx.execute(sql`SELECT ${estimateVersions.id} FROM ${estimateVersions} WHERE ${estimateVersions.id} = ${version.id} FOR UPDATE`);
+    const [lockedVersion] = await tx.select({ status: estimateVersions.status }).from(estimateVersions)
+      .where(eq(estimateVersions.id, version.id)).limit(1);
+    if (!lockedVersion || lockedVersion.status !== "draft") throw new Error("ESTIMATE_VERSION_CHANGED");
+
     const [job] = await tx.select({ id: jobs.id, customerId: jobs.customerId, propertyId: jobs.propertyId, jobNumber: jobs.jobNumber })
       .from(jobs).where(eq(jobs.id, existing.jobId)).limit(1);
     if (!job) throw new Error("The estimate's job record could not be found.");
@@ -327,7 +289,7 @@ async function updateDraftEstimate(estimateId: string, input: EstimateInput, res
       status: isSending ? "awaiting_approval" : "estimate_draft",
     }).where(eq(jobs.id, job.id));
 
-    await tx.update(estimateVersions).set({
+    const [updatedVersion] = await tx.update(estimateVersions).set({
       status: isSending ? "sent" : "draft",
       pricingMethod: "fixed_price",
       scopeSummary: input.scopeSummary,
@@ -347,8 +309,9 @@ async function updateDraftEstimate(estimateId: string, input: EstimateInput, res
       depositDueCents: totals.depositDueCents,
       fixedPriceStatement: FIXED_PRICE_STATEMENT,
       sentAt: isSending ? now : null,
-      publicToken,
-    }).where(eq(estimateVersions.id, version.id));
+    }).where(and(eq(estimateVersions.id, version.id), eq(estimateVersions.status, "draft")))
+      .returning({ id: estimateVersions.id });
+    if (!updatedVersion) throw new Error("ESTIMATE_VERSION_CHANGED");
     await tx.update(estimates).set({ status: isSending ? "sent" : "draft" }).where(eq(estimates.id, existing.id));
 
     return {
@@ -359,14 +322,13 @@ async function updateDraftEstimate(estimateId: string, input: EstimateInput, res
       estimateNumber: existing.estimateNumber,
       status: isSending ? "sent" : "draft",
       totalCents: totals.totalCents,
-      approvalPath: publicToken ? getApprovalPath(publicToken) : null,
     };
   });
 
   return res.json(result);
 }
 
-router.get("/estimates", requirePrivateAuth, async (req: Request, res: Response) => {
+router.get("/estimates", async (req: Request, res: Response) => {
   try {
     const rows = await db.select({
       estimateId: estimates.id,
@@ -397,7 +359,7 @@ router.get("/estimates", requirePrivateAuth, async (req: Request, res: Response)
   }
 });
 
-router.get("/estimates/:estimateId", requirePrivateAuth, async (req: Request, res: Response) => {
+router.get("/estimates/:estimateId", async (req: Request, res: Response) => {
   const estimateId = Array.isArray(req.params.estimateId) ? req.params.estimateId[0] : req.params.estimateId;
   if (!estimateId) return sendError(res, 400, "An estimate ID is required.");
   try {
@@ -449,7 +411,7 @@ router.get("/estimates/:estimateId", requirePrivateAuth, async (req: Request, re
   }
 });
 
-router.get("/estimates/:estimateId/versions", requirePrivateAuth, async (req: Request, res: Response) => {
+router.get("/estimates/:estimateId/versions", async (req: Request, res: Response) => {
   const estimateId = Array.isArray(req.params.estimateId) ? req.params.estimateId[0] : req.params.estimateId;
   if (!estimateId) return sendError(res, 400, "An estimate ID is required.");
   try {
@@ -478,7 +440,45 @@ router.get("/estimates/:estimateId/versions", requirePrivateAuth, async (req: Re
   }
 });
 
-router.post("/estimates", requirePrivateAuth, async (req: Request, res: Response) => {
+router.post("/estimates/:estimateId/approve", async (req: Request, res: Response) => {
+  const estimateId = Array.isArray(req.params.estimateId) ? req.params.estimateId[0] : req.params.estimateId;
+  if (!estimateId) return sendError(res, 400, "An estimate ID is required.");
+  const approverName = typeof req.body?.approverName === "string" && req.body.approverName.trim()
+    ? req.body.approverName.trim().slice(0, 180)
+    : "Office approval";
+  try {
+    const result = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT ${estimates.id} FROM ${estimates} WHERE ${estimates.id} = ${estimateId} FOR UPDATE`);
+      const [current] = await tx.select({
+        estimateId: estimates.id, jobId: estimates.jobId, estimateNumber: estimates.estimateNumber,
+        versionId: estimateVersions.id, versionStatus: estimateVersions.status, totalCents: estimateVersions.totalCents,
+      }).from(estimates).innerJoin(estimateVersions, eq(estimateVersions.id, estimates.currentVersionId))
+        .where(eq(estimates.id, estimateId)).limit(1);
+      if (!current) throw new Error("ESTIMATE_NOT_FOUND");
+      if (current.versionStatus === "accepted") return { alreadyApproved: true, ...current };
+      if (!["draft", "sent", "viewed"].includes(current.versionStatus)) throw new Error("ESTIMATE_NOT_APPROVABLE");
+      if (current.totalCents <= 0) throw new Error("ESTIMATE_PRICE_REQUIRED");
+      const acceptedAt = new Date();
+      const acceptanceTermsSnapshot = JSON.stringify({ source: "internal_office_approval", approvedBy: approverName, approvedAt: acceptedAt.toISOString(), estimateNumber: current.estimateNumber, totalCents: current.totalCents });
+      const [approved] = await tx.update(estimateVersions).set({ status: "accepted", acceptedAt, acceptedByName: approverName, acceptedByEmail: null, acceptanceMethod: "internal_office_approval", acceptanceTermsSnapshot })
+        .where(and(eq(estimateVersions.id, current.versionId), inArray(estimateVersions.status, ["draft", "sent", "viewed"])))
+        .returning({ id: estimateVersions.id });
+      if (!approved) throw new Error("ESTIMATE_NOT_APPROVABLE");
+      await tx.update(estimates).set({ status: "accepted" }).where(eq(estimates.id, estimateId));
+      await tx.update(jobs).set({ status: "approved" }).where(eq(jobs.id, current.jobId));
+      return { alreadyApproved: false, ...current, approvedAt: acceptedAt.toISOString(), approverName };
+    });
+    return res.json(result);
+  } catch (error) {
+    if (error instanceof Error && error.message === "ESTIMATE_NOT_FOUND") return sendError(res, 404, "Estimate not found.");
+    if (error instanceof Error && error.message === "ESTIMATE_PRICE_REQUIRED") return sendError(res, 409, "Add a price to the estimate and save it before recording approval.");
+    if (error instanceof Error && error.message === "ESTIMATE_NOT_APPROVABLE") return sendError(res, 409, "Only a draft or emailed estimate can be approved.");
+    req.log?.error({ error }, "Failed to approve estimate internally");
+    return sendError(res, 500, "Could not record approval for this estimate.");
+  }
+});
+
+router.post("/estimates", async (req: Request, res: Response) => {
   const parsed = estimateInputSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid estimate data.", details: parsed.error.flatten() });
   if (parsed.data.intent !== "draft") return sendError(res, 400, "Save the estimate as a draft before using the email action.");
@@ -490,7 +490,7 @@ router.post("/estimates", requirePrivateAuth, async (req: Request, res: Response
   }
 });
 
-router.put("/estimates/:estimateId", requirePrivateAuth, async (req: Request, res: Response) => {
+router.put("/estimates/:estimateId", async (req: Request, res: Response) => {
   const parsed = estimateInputSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid estimate data.", details: parsed.error.flatten() });
   if (parsed.data.intent !== "draft") return sendError(res, 400, "Save the estimate as a draft before using the email action.");
@@ -499,12 +499,15 @@ router.put("/estimates/:estimateId", requirePrivateAuth, async (req: Request, re
   try {
     return await updateDraftEstimate(estimateId, parsed.data, res);
   } catch (error) {
+    if (error instanceof Error && error.message === "ESTIMATE_VERSION_CHANGED") {
+      return sendError(res, 409, "This estimate changed in another session. Reload it before editing or sending.");
+    }
     req.log?.error({ error }, "Failed to update estimate draft");
     return sendError(res, 500, error instanceof Error ? error.message : "Could not update estimate.");
   }
 });
 
-router.post("/estimates/:estimateId/revise", requirePrivateAuth, async (req: Request, res: Response) => {
+router.post("/estimates/:estimateId/revise", async (req: Request, res: Response) => {
   const estimateId = Array.isArray(req.params.estimateId) ? req.params.estimateId[0] : req.params.estimateId;
   if (!estimateId) return sendError(res, 400, "An estimate ID is required.");
   const parsed = estimateInputSchema.safeParse(req.body);
@@ -569,7 +572,7 @@ router.post("/estimates/:estimateId/revise", requirePrivateAuth, async (req: Req
         propertyId, serviceType: input.serviceType, title: input.jobTitle, description: input.scopeSummary, status: "estimate_draft",
       }).where(eq(jobs.id, job.id));
       await tx.update(estimates).set({ currentVersionId: version.id, status: "draft" }).where(eq(estimates.id, estimateId));
-      return { estimateId, estimateNumber: existing.estimateNumber, versionId: version.id, versionNumber, jobId: job.id, jobNumber: job.jobNumber, status: "draft" as const, totalCents: totals.totalCents, approvalPath: null };
+      return { estimateId, estimateNumber: existing.estimateNumber, versionId: version.id, versionNumber, jobId: job.id, jobNumber: job.jobNumber, status: "draft" as const, totalCents: totals.totalCents };
     });
     return res.status(201).json(result);
   } catch (error) {
@@ -584,7 +587,7 @@ router.post("/estimates/:estimateId/revise", requirePrivateAuth, async (req: Req
   }
 });
 
-router.post("/estimates/:estimateId/send", requirePrivateAuth, async (req: Request, res: Response) => {
+router.post("/estimates/:estimateId/send", async (req: Request, res: Response) => {
   const estimateId = Array.isArray(req.params.estimateId) ? req.params.estimateId[0] : req.params.estimateId;
   if (!estimateId) return sendError(res, 400, "An estimate ID is required.");
 
@@ -600,6 +603,7 @@ router.post("/estimates/:estimateId/send", requirePrivateAuth, async (req: Reque
       totalCents: estimateVersions.totalCents,
       currency: estimateVersions.currency,
       scopeSummary: estimateVersions.scopeSummary,
+      fixedPriceStatement: estimateVersions.fixedPriceStatement,
       jobId: jobs.id,
       jobNumber: jobs.jobNumber,
       jobTitle: jobs.title,
@@ -616,383 +620,122 @@ router.post("/estimates/:estimateId/send", requirePrivateAuth, async (req: Reque
     if (!["draft", "sent", "viewed"].includes(row.versionStatus)) return sendError(res, 409, "This estimate version is no longer open for email delivery.");
     if (!row.customerEmail) return sendError(res, 400, "Add a customer email address before sending this estimate.");
 
-    const token = row.publicToken || newPublicToken();
-    if (!row.publicToken) {
-      await db.update(estimateVersions).set({ publicToken: token }).where(eq(estimateVersions.id, row.versionId));
-    }
+    const delivery = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT ${estimates.id} FROM ${estimates} WHERE ${estimates.id} = ${estimateId} FOR UPDATE`);
+      const [head] = await tx.select({ versionId: estimates.currentVersionId }).from(estimates)
+        .where(eq(estimates.id, estimateId)).limit(1);
+      if (!head?.versionId) return { error: "Estimate not found.", status: 404 as const };
+      await tx.execute(sql`SELECT ${estimateVersions.id} FROM ${estimateVersions} WHERE ${estimateVersions.id} = ${head.versionId} FOR UPDATE`);
 
-    const result = await sendEstimateApprovalEmail({
-      to: row.customerEmail,
-      customerName: row.customerName,
-      estimateNumber: row.estimateNumber,
-      jobTitle: row.jobTitle,
-      totalCents: Number(row.totalCents),
-      currency: row.currency.trim(),
-      approvalUrl: getApprovalPath(token),
-      scopeSummary: row.scopeSummary,
-    });
+      const [current] = await tx.select({
+        estimateId: estimates.id,
+        estimateNumber: estimates.estimateNumber,
+        versionId: estimateVersions.id,
+        versionStatus: estimateVersions.status,
+        publicToken: estimateVersions.publicToken,
+        sentAt: estimateVersions.sentAt,
+        totalCents: estimateVersions.totalCents,
+        currency: estimateVersions.currency,
+        scopeSummary: estimateVersions.scopeSummary,
+        fixedPriceStatement: estimateVersions.fixedPriceStatement,
+        lineItems: estimateVersions.lineItems,
+        subtotalCents: estimateVersions.subtotalCents,
+        discountCents: estimateVersions.discountCents,
+        taxCents: estimateVersions.taxCents,
+        depositDueCents: estimateVersions.depositDueCents,
+        exclusions: estimateVersions.exclusions,
+        paymentTerms: estimateVersions.paymentTerms,
+        scheduleTerms: estimateVersions.scheduleTerms,
+        jobId: jobs.id,
+        jobNumber: jobs.jobNumber,
+        jobTitle: jobs.title,
+        customerName: customers.name,
+        customerEmail: customers.email,
+        propertyAddressLine1: properties.addressLine1,
+        propertyAddressLine2: properties.addressLine2,
+        propertyCity: properties.city,
+        propertyRegion: properties.region,
+        propertyPostalCode: properties.postalCode,
+      }).from(estimates)
+        .innerJoin(estimateVersions, eq(estimateVersions.id, estimates.currentVersionId))
+        .innerJoin(jobs, eq(jobs.id, estimates.jobId))
+        .innerJoin(customers, eq(customers.id, jobs.customerId))
+        .innerJoin(properties, and(eq(properties.id, jobs.propertyId), eq(properties.customerId, customers.id)))
+        .where(eq(estimates.id, estimateId)).limit(1);
+      if (!current) return { error: "Estimate not found.", status: 404 as const };
+      if (!["draft", "sent", "viewed"].includes(current.versionStatus)) {
+        return { error: "This estimate version is no longer open for email delivery.", status: 409 as const };
+      }
+      if (current.totalCents <= 0) return { error: "Add a price to the estimate and save it before sending.", status: 409 as const };
+      if (!current.customerEmail) return { error: "Add a customer email address before sending this estimate.", status: 400 as const };
 
-    if (result.rejected?.some((email) => email.toLowerCase() === row.customerEmail!.toLowerCase())
-      || (result.accepted && !result.accepted.some((email) => email.toLowerCase() === row.customerEmail!.toLowerCase()))) {
-      return sendError(res, 502, "The email provider did not accept the customer's address. Check the address and try again.");
-    }
-
-    const sentAt = new Date();
-    if (row.versionStatus === "draft") {
-      await db.transaction(async (tx) => {
-        const [updated] = await tx.update(estimateVersions).set({
-          status: "sent",
-          sentAt,
-          publicToken: token,
-        }).where(and(eq(estimateVersions.id, row.versionId), eq(estimateVersions.status, "draft")))
-          .returning({ id: estimateVersions.id });
-        if (!updated) throw new Error("Estimate status changed while the email was being sent. Check the estimate before retrying.");
-        await tx.update(estimates).set({ status: "sent" }).where(eq(estimates.id, row.estimateId));
-        await tx.update(jobs).set({ status: "awaiting_approval" }).where(eq(jobs.id, row.jobId));
+      const propertyAddress = [current.propertyAddressLine1, current.propertyAddressLine2, current.propertyCity, current.propertyRegion, current.propertyPostalCode].filter(Boolean).join(", ");
+      const attachments = await createEstimateAttachments({
+        companyName: "Solo Stone Services",
+        estimateNumber: current.estimateNumber,
+        customerName: current.customerName,
+        customerEmail: current.customerEmail,
+        propertyAddress,
+        jobTitle: current.jobTitle,
+        scopeSummary: current.scopeSummary,
+        lineItems: current.lineItems,
+        subtotalCents: Number(current.subtotalCents),
+        discountCents: Number(current.discountCents),
+        taxCents: Number(current.taxCents),
+        totalCents: Number(current.totalCents),
+        depositDueCents: Number(current.depositDueCents),
+        fixedPriceStatement: current.fixedPriceStatement,
+        exclusions: current.exclusions,
+        paymentTerms: current.paymentTerms,
+        scheduleTerms: current.scheduleTerms,
       });
-    }
+      const emailResult = await sendEstimateEmail({
+        to: current.customerEmail,
+        customerName: current.customerName,
+        estimateNumber: current.estimateNumber,
+        jobTitle: current.jobTitle,
+        totalCents: Number(current.totalCents),
+        currency: current.currency.trim(),
+        scopeSummary: current.scopeSummary,
+        fixedPriceStatement: current.fixedPriceStatement,
+        attachments,
+      });
 
-    return res.json({
-      estimateId: row.estimateId,
-      estimateNumber: row.estimateNumber,
-      jobNumber: row.jobNumber,
-      status: "sent",
-      sentTo: result.to,
-      sentAt: (row.versionStatus === "draft" ? sentAt : row.sentAt ?? sentAt).toISOString(),
-      messageId: result.messageId ?? null,
+      if (emailResult.rejected?.some((email) => email.toLowerCase() === current.customerEmail!.toLowerCase())
+        || (emailResult.accepted && !emailResult.accepted.some((email) => email.toLowerCase() === current.customerEmail!.toLowerCase()))) {
+        return { error: "The email provider did not accept the customer's address. Check the address and try again.", status: 502 as const };
+      }
+
+      const sentAt = new Date();
+      if (current.versionStatus === "draft") {
+        const [updated] = await tx.update(estimateVersions).set({ status: "sent", sentAt })
+          .where(and(eq(estimateVersions.id, current.versionId), eq(estimateVersions.status, "draft")))
+          .returning({ id: estimateVersions.id });
+        if (!updated) throw new Error("ESTIMATE_SEND_STATE_CHANGED");
+        await tx.update(estimates).set({ status: "sent" }).where(eq(estimates.id, current.estimateId));
+        await tx.update(jobs).set({ status: "awaiting_approval" }).where(eq(jobs.id, current.jobId));
+      }
+
+      return {
+        estimateId: current.estimateId,
+        estimateNumber: current.estimateNumber,
+        jobNumber: current.jobNumber,
+        status: "sent" as const,
+        sentTo: emailResult.to,
+        sentAt: (current.versionStatus === "draft" ? sentAt : current.sentAt ?? sentAt).toISOString(),
+        messageId: emailResult.messageId ?? null,
+      };
     });
+
+    if (typeof delivery.error === "string") return sendError(res, typeof delivery.status === "number" ? delivery.status : 502, delivery.error);
+    return res.json(delivery);
   } catch (error) {
     req.log?.error({ error }, "Failed to email estimate approval request");
     const message = error instanceof Error ? error.message : "Could not send the estimate email.";
-    const status = error instanceof Error && error.name === "MailerConfigurationError" ? 503 : 502;
+    const status = error instanceof Error && error.name === "MailerConfigurationError" ? 503
+      : error instanceof Error && error.message === "ESTIMATE_SEND_STATE_CHANGED" ? 409
+        : 502;
     return sendError(res, status, message);
-  }
-});
-
-router.post("/estimates/:estimateId/revoke", requirePrivateAuth, async (req: Request, res: Response) => {
-  const estimateId = Array.isArray(req.params.estimateId) ? req.params.estimateId[0] : req.params.estimateId;
-  if (!estimateId) return sendError(res, 400, "An estimate ID is required.");
-  try {
-    const result = await db.transaction(async (tx) => {
-      const [estimate] = await tx.select({ estimateId: estimates.id, jobId: estimates.jobId, versionId: estimateVersions.id, status: estimateVersions.status })
-        .from(estimates).innerJoin(estimateVersions, eq(estimateVersions.id, estimates.currentVersionId))
-        .where(eq(estimates.id, estimateId)).limit(1);
-      if (!estimate) throw new Error("ESTIMATE_NOT_FOUND");
-      if (estimate.status !== "sent" && estimate.status !== "viewed") throw new Error("ESTIMATE_NOT_OPEN");
-      const [version] = await tx.update(estimateVersions).set({ status: "revoked" })
-        .where(and(eq(estimateVersions.id, estimate.versionId), inArray(estimateVersions.status, ["sent", "viewed"]))).returning({ id: estimateVersions.id });
-      if (!version) throw new Error("ESTIMATE_NOT_OPEN");
-      await tx.update(estimates).set({ status: "revoked" }).where(eq(estimates.id, estimate.estimateId));
-      await tx.update(jobs).set({ status: "estimate_draft" }).where(eq(jobs.id, estimate.jobId));
-      return { revoked: true, estimateId: estimate.estimateId };
-    });
-    return res.json(result);
-  } catch (error) {
-    if (error instanceof Error && error.message === "ESTIMATE_NOT_FOUND") return sendError(res, 404, "Estimate not found.");
-    if (error instanceof Error && error.message === "ESTIMATE_NOT_OPEN") return sendError(res, 409, "Only an estimate awaiting customer approval can be revoked.");
-    req.log?.error({ error }, "Failed to revoke estimate approval");
-    return sendError(res, 500, "Could not revoke this estimate.");
-  }
-});
-
-router.get("/estimates/public/:token", async (req: Request, res: Response) => {
-  const token = Array.isArray(req.params.token) ? req.params.token[0] : req.params.token;
-  if (!token) return sendError(res, 400, "An estimate approval token is required.");
-  try {
-    const [row] = await db.select({
-      estimateId: estimates.id,
-      estimateNumber: estimates.estimateNumber,
-      estimateStatus: estimates.status,
-      versionId: estimateVersions.id,
-      versionNumber: estimateVersions.versionNumber,
-      versionStatus: estimateVersions.status,
-      pricingMethod: estimateVersions.pricingMethod,
-      serviceType: jobs.serviceType,
-      jobTitle: jobs.title,
-      jobNumber: jobs.jobNumber,
-      customerName: customers.name,
-      propertyAddress: sql<string>`concat_ws(', ', ${properties.addressLine1}, nullif(${properties.addressLine2}, ''), nullif(${properties.city}, ''), nullif(concat_ws(' ', ${properties.region}, ${properties.postalCode}), ''))`,
-      scopeSummary: estimateVersions.scopeSummary,
-      exclusions: estimateVersions.exclusions,
-      assumptions: estimateVersions.assumptions,
-      lineItems: estimateVersions.lineItems,
-      currency: estimateVersions.currency,
-      subtotalCents: estimateVersions.subtotalCents,
-      discountCents: estimateVersions.discountCents,
-      taxCents: estimateVersions.taxCents,
-      totalCents: estimateVersions.totalCents,
-      depositDueCents: estimateVersions.depositDueCents,
-      paymentTerms: estimateVersions.paymentTerms,
-      scheduleTerms: estimateVersions.scheduleTerms,
-      fixedPriceStatement: estimateVersions.fixedPriceStatement,
-      expirationDate: estimateVersions.expirationDate,
-      sentAt: estimateVersions.sentAt,
-      acceptedAt: estimateVersions.acceptedAt,
-      acceptedByName: estimateVersions.acceptedByName,
-      declinedAt: estimateVersions.declinedAt,
-      declinedByName: estimateVersions.declinedByName,
-      declineReason: estimateVersions.declineReason,
-    }).from(estimateVersions)
-      .innerJoin(estimates, eq(estimates.id, estimateVersions.estimateId))
-      .innerJoin(jobs, eq(jobs.id, estimates.jobId))
-      .innerJoin(customers, eq(customers.id, jobs.customerId))
-      .innerJoin(properties, eq(properties.id, jobs.propertyId))
-      .where(eq(estimateVersions.publicToken, token))
-      .limit(1);
-
-    if (!row || row.versionStatus === "draft" || row.versionStatus === "revoked") return sendError(res, 404, "This estimate link is invalid or no longer available.");
-    if (row.expirationDate && row.expirationDate < new Date().toISOString().slice(0, 10)
-      && ["sent", "viewed"].includes(row.versionStatus)) {
-      await db.update(estimateVersions).set({ status: "expired" }).where(eq(estimateVersions.id, row.versionId));
-      await db.update(estimates).set({ status: "expired" }).where(eq(estimates.id, row.estimateId));
-      row.versionStatus = "expired";
-    } else if (row.versionStatus === "sent") {
-      const viewedAt = new Date();
-      await db.update(estimateVersions).set({ status: "viewed", viewedAt }).where(eq(estimateVersions.id, row.versionId));
-      await db.update(estimates).set({ status: "viewed" }).where(eq(estimates.id, row.estimateId));
-      row.versionStatus = "viewed";
-    }
-
-    return res.json(row);
-  } catch (error) {
-    req.log?.error({ error }, "Failed to load customer estimate approval view");
-    return sendError(res, 500, "Could not load this estimate.");
-  }
-});
-
-router.post("/estimates/public/:token/accept", async (req: Request, res: Response) => {
-  const parsed = acceptanceSchema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: "Enter your name and confirm acceptance of the estimate." });
-  const token = Array.isArray(req.params.token) ? req.params.token[0] : req.params.token;
-  if (!token) return sendError(res, 400, "An estimate approval token is required.");
-
-  try {
-    const result = await db.transaction(async (tx) => {
-      const [version] = await tx.select().from(estimateVersions)
-        .where(eq(estimateVersions.publicToken, token)).limit(1);
-      if (!version) return { error: "Estimate not found.", status: 404 as const };
-      if (version.status === "accepted") return { error: "This estimate has already been approved.", status: 409 as const };
-      if (!["sent", "viewed"].includes(version.status)) {
-        return { error: "This estimate is not open for approval.", status: 409 as const };
-      }
-      if (version.expirationDate && version.expirationDate < new Date().toISOString().slice(0, 10)) {
-        await tx.update(estimateVersions).set({ status: "expired" }).where(eq(estimateVersions.id, version.id));
-        await tx.update(estimates).set({ status: "expired" }).where(eq(estimates.id, version.estimateId));
-        return { error: "This estimate has expired. Please contact SoloStone for an updated estimate.", status: 410 as const };
-      }
-
-      const acceptanceTermsSnapshot = JSON.stringify({
-        statement: version.fixedPriceStatement,
-        scope: version.scopeSummary,
-        totalCents: version.totalCents,
-        currency: version.currency,
-        version: version.versionNumber,
-      });
-      const acceptedAt = new Date();
-      const [updated] = await tx.update(estimateVersions).set({
-        status: "accepted",
-        acceptedAt,
-        acceptedByName: parsed.data.signatureName,
-        acceptedByEmail: parsed.data.email || null,
-        acceptanceMethod: "typed_signature",
-        acceptanceTermsSnapshot,
-      }).where(and(
-        eq(estimateVersions.id, version.id),
-        inArray(estimateVersions.status, ["sent", "viewed"]),
-      )).returning({ id: estimateVersions.id });
-      if (!updated) return { error: "This estimate has already been processed.", status: 409 as const };
-
-      await tx.update(estimates).set({ status: "accepted" }).where(eq(estimates.id, version.estimateId));
-      const [estimate] = await tx.select({ jobId: estimates.jobId }).from(estimates).where(eq(estimates.id, version.estimateId)).limit(1);
-      if (estimate) await tx.update(jobs).set({ status: "approved" }).where(eq(jobs.id, estimate.jobId));
-      return { accepted: true, acceptedAt: acceptedAt.toISOString(), signatureName: parsed.data.signatureName };
-    });
-
-    if ("error" in result) {
-      const status = typeof result.status === "number" ? result.status : 500;
-      const message = typeof result.error === "string" ? result.error : "Could not process approval.";
-      return sendError(res, status, message);
-    }
-    return res.json(result);
-  } catch (error) {
-    req.log?.error({ error }, "Failed to record estimate acceptance");
-    return sendError(res, 500, "Could not record approval. Please try again.");
-  }
-});
-
-router.get("/dispatch/approved", requirePrivateAuth, async (req: Request, res: Response) => {
-  try {
-    const [rows, assignedMembers] = await Promise.all([db.select({
-      jobId: jobs.id,
-      jobNumber: jobs.jobNumber,
-      jobTitle: jobs.title,
-      serviceType: jobs.serviceType,
-      jobStatus: jobs.status,
-      serviceDate: jobs.serviceDate,
-      servicePlanId: jobs.servicePlanId,
-      scheduledStart: jobs.scheduledStart,
-      scheduledEnd: jobs.scheduledEnd,
-      assignedCrew: jobs.assignedCrew,
-      dispatchNotes: jobs.dispatchNotes,
-      customerName: customers.name,
-      customerPhone: customers.phone,
-      propertyAddress: sql<string>`concat_ws(', ', ${properties.addressLine1}, nullif(${properties.addressLine2}, ''), nullif(${properties.city}, ''), nullif(concat_ws(' ', ${properties.region}, ${properties.postalCode}), ''))`,
-      propertyAccessNotes: properties.accessNotes,
-      estimateId: estimates.id,
-      estimateNumber: estimates.estimateNumber,
-      totalCents: sql<number>`coalesce(${estimateVersions.totalCents}, ${jobs.fixedPriceCents}, 0)::double precision`,
-      currency: sql<string>`coalesce(${estimateVersions.currency}, ${jobs.currency})`,
-      acceptedAt: estimateVersions.acceptedAt,
-    }).from(jobs)
-      .leftJoin(estimates, and(eq(estimates.jobId, jobs.id), eq(estimates.status, "accepted")))
-      .leftJoin(estimateVersions, eq(estimateVersions.id, estimates.currentVersionId))
-      .innerJoin(customers, eq(customers.id, jobs.customerId))
-      .innerJoin(properties, eq(properties.id, jobs.propertyId))
-      .where(and(or(eq(jobs.status, "approved"), eq(jobs.status, "scheduled")), or(eq(estimates.status, "accepted"), sql`${jobs.servicePlanId} IS NOT NULL`)))
-      .orderBy(sql`case when ${jobs.scheduledStart} is null then 0 else 1 end`, jobs.serviceDate, jobs.scheduledStart),
-      db.select({ jobId: jobTeamMembers.jobId, teamMemberId: teamMembers.id, teamMemberName: teamMembers.name })
-        .from(jobTeamMembers).innerJoin(teamMembers, eq(teamMembers.id, jobTeamMembers.teamMemberId)),
-    ]);
-
-    return res.json({ jobs: rows.map((job) => {
-      const members = assignedMembers.filter((item) => item.jobId === job.jobId);
-      return { ...job, teamMemberIds: members.map((member) => member.teamMemberId), teamMemberNames: members.map((member) => member.teamMemberName) };
-    }) });
-  } catch (error) {
-    req.log?.error({ error }, "Failed to load dispatch board");
-    return sendError(res, 500, "Could not load the dispatch board.");
-  }
-});
-
-router.post("/dispatch/jobs/:jobId/schedule", requirePrivateAuth, async (req: Request, res: Response) => {
-  const parsed = scheduleSchema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: "Choose a valid start and end time.", details: parsed.error.flatten() });
-  const jobId = Array.isArray(req.params.jobId) ? req.params.jobId[0] : req.params.jobId;
-  if (!jobId) return sendError(res, 400, "A job ID is required.");
-  if (new Set(parsed.data.teamMemberIds).size !== parsed.data.teamMemberIds.length) return sendError(res, 400, "Choose each team member only once.");
-
-  try {
-    const scheduledStart = new Date(parsed.data.scheduledStart);
-    const scheduledEnd = new Date(parsed.data.scheduledEnd);
-    const localStart = businessTimeParts(scheduledStart);
-    const localEnd = businessTimeParts(scheduledEnd);
-    if (localStart.dateKey !== localEnd.dateKey) return sendError(res, 400, "A scheduled job must start and end on the same business day.");
-
-    const result = await db.transaction(async (tx) => {
-      await tx.execute(sql`SELECT ${jobs.id} FROM ${jobs} WHERE ${jobs.id} = ${jobId} FOR UPDATE`);
-      if (parsed.data.teamMemberIds.length) {
-        await tx.execute(sql`SELECT ${teamMembers.id} FROM ${teamMembers} WHERE ${inArray(teamMembers.id, parsed.data.teamMemberIds)} FOR UPDATE`);
-      }
-      const [job] = await tx.select({ id: jobs.id, status: jobs.status, servicePlanId: jobs.servicePlanId }).from(jobs).where(eq(jobs.id, jobId)).limit(1);
-      if (!job) throw new Error("JOB_NOT_FOUND");
-      if (!["approved", "scheduled"].includes(job.status)) throw new Error("JOB_NOT_APPROVED");
-      const [acceptedEstimate] = await tx.select({ id: estimates.id }).from(estimates)
-        .where(and(eq(estimates.jobId, job.id), eq(estimates.status, "accepted"))).limit(1);
-      if (!acceptedEstimate && !job.servicePlanId) throw new Error("ESTIMATE_NOT_ACCEPTED");
-
-      const members = parsed.data.teamMemberIds.length
-        ? await tx.select({ id: teamMembers.id, name: teamMembers.name, status: teamMembers.status }).from(teamMembers)
-          .where(inArray(teamMembers.id, parsed.data.teamMemberIds))
-        : [];
-      if (members.length !== parsed.data.teamMemberIds.length || members.some((member) => member.status !== "active")) {
-        throw new Error("TEAM_MEMBER_INACTIVE");
-      }
-
-      for (const member of members) {
-        const [availability] = await tx.select().from(teamMemberAvailability).where(and(
-          eq(teamMemberAvailability.teamMemberId, member.id), eq(teamMemberAvailability.dayOfWeek, localStart.weekday),
-        )).limit(1);
-        if (availability) {
-          if (!availability.isAvailable) throw new Error(`TEAM_UNAVAILABLE:${member.name}`);
-          const toMinutes = (value: string | null) => value ? Number(value.slice(0, 2)) * 60 + Number(value.slice(3, 5)) : null;
-          const shiftStart = toMinutes(availability.startTime);
-          const shiftEnd = toMinutes(availability.endTime);
-          if (shiftStart === null || shiftEnd === null || localStart.minutes < shiftStart || localEnd.minutes > shiftEnd) {
-            throw new Error(`TEAM_OUTSIDE_HOURS:${member.name}`);
-          }
-        }
-
-        const assignedJobs = await tx.select({ jobNumber: jobs.jobNumber, scheduledStart: jobs.scheduledStart, scheduledEnd: jobs.scheduledEnd })
-          .from(jobTeamMembers).innerJoin(jobs, eq(jobs.id, jobTeamMembers.jobId))
-          .where(and(
-            eq(jobTeamMembers.teamMemberId, member.id),
-            sql`${jobs.id} <> ${jobId}`,
-            inArray(jobs.status, ["scheduled", "in_progress"]),
-            sql`${jobs.scheduledStart} IS NOT NULL`,
-            sql`${jobs.scheduledEnd} IS NOT NULL`,
-          ));
-        const bufferMs = 30 * 60 * 1000;
-        const conflict = assignedJobs.find((assigned) => assigned.scheduledStart && assigned.scheduledEnd
-          && scheduledStart.getTime() < assigned.scheduledEnd.getTime() + bufferMs
-          && scheduledEnd.getTime() > assigned.scheduledStart.getTime() - bufferMs);
-        if (conflict) throw new Error(`TEAM_SCHEDULE_CONFLICT:${member.name}:${conflict.jobNumber}`);
-      }
-
-      const assignedCrew = members.length ? members.map((member) => member.name).join(", ") : (parsed.data.assignedCrew || null);
-      const [updated] = await tx.update(jobs).set({
-        status: "scheduled", scheduledStart, scheduledEnd, assignedCrew,
-        dispatchNotes: parsed.data.dispatchNotes || null,
-      }).where(eq(jobs.id, job.id)).returning({
-        jobId: jobs.id, jobNumber: jobs.jobNumber, scheduledStart: jobs.scheduledStart,
-        scheduledEnd: jobs.scheduledEnd, assignedCrew: jobs.assignedCrew,
-      });
-      await tx.delete(jobTeamMembers).where(eq(jobTeamMembers.jobId, job.id));
-      if (members.length) await tx.insert(jobTeamMembers).values(members.map((member) => ({ jobId: job.id, teamMemberId: member.id })));
-      return { job: updated, teamMembers: members.map((member) => ({ id: member.id, name: member.name })), travelBufferMinutes: 30, businessTimeZone: localStart.timeZone };
-    });
-    return res.json(result);
-  } catch (error) {
-    req.log?.error({ error }, "Failed to schedule approved job");
-    if (error instanceof Error) {
-      if (error.message === "JOB_NOT_FOUND") return sendError(res, 404, "Job not found.");
-      if (error.message === "JOB_NOT_APPROVED") return sendError(res, 409, "Only a job with an approved estimate can be scheduled.");
-      if (error.message === "ESTIMATE_NOT_ACCEPTED") return sendError(res, 409, "This job needs an accepted estimate or must be a generated recurring-service visit.");
-      if (error.message === "TEAM_MEMBER_INACTIVE") return sendError(res, 409, "Assign only active team members.");
-      if (error.message.startsWith("TEAM_UNAVAILABLE:")) return sendError(res, 409, `${error.message.slice(17)} is unavailable on that day.`);
-      if (error.message.startsWith("TEAM_OUTSIDE_HOURS:")) return sendError(res, 409, `${error.message.slice(19)} is outside that team member's working hours.`);
-      if (error.message.startsWith("TEAM_SCHEDULE_CONFLICT:")) {
-        const [, memberName, jobNumber] = error.message.split(":");
-        return sendError(res, 409, `${memberName} is already assigned to ${jobNumber} or within the 30-minute travel buffer.`);
-      }
-    }
-    return sendError(res, 500, "Could not schedule this job.");
-  }
-});
-
-router.post("/estimates/public/:token/decline", async (req: Request, res: Response) => {
-  const token = Array.isArray(req.params.token) ? req.params.token[0] : req.params.token;
-  if (!token) return sendError(res, 400, "An estimate response token is required.");
-  const parsed = declineSchema.safeParse(req.body);
-  if (!parsed.success) return sendError(res, 400, "Invalid decline response.");
-
-  try {
-    const result = await db.transaction(async (tx) => {
-      const [version] = await tx.select().from(estimateVersions).where(eq(estimateVersions.publicToken, token)).limit(1);
-      if (!version) return { error: "Estimate not found.", status: 404 as const };
-      if (!(["sent", "viewed"] as string[]).includes(version.status)) return { error: "This estimate is not open for a response.", status: 409 as const };
-      if (version.expirationDate && version.expirationDate < new Date().toISOString().slice(0, 10)) {
-        await tx.update(estimateVersions).set({ status: "expired" }).where(eq(estimateVersions.id, version.id));
-        await tx.update(estimates).set({ status: "expired" }).where(eq(estimates.id, version.estimateId));
-        return { error: "This estimate has expired.", status: 410 as const };
-      }
-      const declinedAt = new Date();
-      const [updated] = await tx.update(estimateVersions).set({
-        status: "declined",
-        declinedAt,
-        declinedByName: parsed.data.name || null,
-        declineReason: parsed.data.reason || null,
-      }).where(and(eq(estimateVersions.id, version.id), inArray(estimateVersions.status, ["sent", "viewed"]))).returning({ id: estimateVersions.id });
-      if (!updated) return { error: "This estimate has already been processed.", status: 409 as const };
-      await tx.update(estimates).set({ status: "declined" }).where(eq(estimates.id, version.estimateId));
-      const [estimate] = await tx.select({ jobId: estimates.jobId }).from(estimates).where(eq(estimates.id, version.estimateId)).limit(1);
-      if (estimate) await tx.update(jobs).set({ status: "estimate_draft" }).where(eq(jobs.id, estimate.jobId));
-      return { declined: true, declinedAt: declinedAt.toISOString() };
-    });
-    if ("error" in result) return sendError(res, typeof result.status === "number" ? result.status : 500, typeof result.error === "string" ? result.error : "Could not process decline.");
-    return res.json(result);
-  } catch (error) {
-    req.log?.error({ error }, "Failed to record estimate decline");
-    return sendError(res, 500, "Could not record the response. Please try again.");
   }
 });
 

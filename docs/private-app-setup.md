@@ -1,44 +1,46 @@
-# SoloStone private app setup
+# Solo Stone private app setup
 
-The internal dashboard is restricted to the business team with one shared business passphrase. There is no public registration or customer account area. A customer can open only the unguessable approval page linked from an estimate email; that page does not expose the internal dashboard or job APIs.
+The app no longer has an in-app login. The Replit deployment's **Private** access setting is the access barrier for the owner dashboard and business API. Keep the deployment private and verify its audience before using the app with real customer or job records. Anyone Replit permits to open the app can view and change its business data.
 
-## Required server environment
+## Replit access
 
-Configure these values in the API host's secret/environment settings. Do not place credentials in frontend code, a checked-in `.env` file, or customer-facing messages.
+In Replit, configure the deployment so only the intended account(s) can access it. Do not publish this app with a public deployment while the API is unprotected at the application level. If Replit privacy is changed or cannot enforce the access you need, restore an application-level authentication layer before sharing or publishing the app.
 
-| Variable | Purpose |
+The customer estimate approval endpoints still use secure estimate tokens, but Replit's private deployment may also block customers from opening emailed approval links. If customers need to open links without Replit access, the customer-facing approval page/API must be hosted separately or the app's private/public routing must be redesigned; do not make the owner dashboard public just to enable customer links.
+
+## Replit Secrets
+
+Add these values in the Replit app's **Tools → Secrets** panel. Do not commit credentials, put them in frontend code, or send them in chat.
+
+| Secret | Purpose |
 | --- | --- |
-| `APP_PASSWORD` | Strong shared passphrase for the two business users. |
-| `SESSION_SECRET` | High-entropy HMAC key used to sign eight-hour private sessions. Generate a fresh value, for example with `openssl rand -base64 48`. |
-| `DATABASE_URL` | PostgreSQL connection string used by Drizzle. |
-| `SMTP_HOST` | SMTP server host for outbound estimate mail. |
+| `DATABASE_URL` | PostgreSQL connection string used by Drizzle to reach the Field Command database. |
+| `SMTP_HOST` | SMTP server host for estimate email delivery. |
 | `SMTP_PORT` | SMTP port, commonly 587 (STARTTLS) or 465 (TLS). |
 | `SMTP_USER` | SMTP account or provider-issued SMTP username. |
 | `SMTP_PASS` | SMTP password or provider-issued SMTP token; never use an ordinary Gmail password. |
 | `ESTIMATE_FROM_EMAIL` | Sender address verified with the chosen mail provider. |
-| `PUBLIC_APP_URL` | Public base URL where customers can open the approval page, e.g. `https://app.example.com`. |
-| `APP_ORIGIN` | Optional exact origin such as `https://app.example.com` when a reverse proxy's host/protocol headers do not match the browser origin. |
-| `SMTP_SECURE` | Optional `true` to use implicit TLS; port 465 enables it by default. |
-| `SMTP_REQUIRE_TLS` | Optional; defaults to requiring TLS for non-implicit-TLS SMTP. Set `false` only if the mail provider explicitly requires it. |
-| `BUSINESS_TIME_ZONE` | Optional IANA time zone used for team availability, same-day scheduling, and dispatch conflict checks. Defaults to `America/Chicago`; set the actual service-area zone (for example, `America/Denver`) before production use. |
 
-If email settings are absent, estimates can still be saved as drafts, but the send action returns a clear configuration error and does not mark the estimate as sent. The approval URL is embedded in the email; the internal UI no longer asks you to copy and send a link manually.
+Optional settings are `APP_ORIGIN` (exact browser origin if proxy headers are unusual), `SMTP_SECURE`, `SMTP_REQUIRE_TLS`, and `BUSINESS_TIME_ZONE`. The timezone defaults to `America/Chicago`; set it to the actual service-area zone before dispatch is relied on.
+
+`SUPABASE_URL`, `SUPABASE_ANON_KEY` or `SUPABASE_PUBLISHABLE_KEY`, and `SESSION_SECRET` are no longer used for owner sign-in. You may remove those old secrets after pulling this version. Keep `DATABASE_URL` and SMTP settings; the app still needs them for records and estimate email.
 
 ## Database setup
 
-After configuring PostgreSQL, apply both Drizzle migrations from the repository root:
+Use the Supabase PostgreSQL connection string as `DATABASE_URL`. Apply the Drizzle migrations from the repository root after reviewing the target database:
 
 ```bash
 pnpm --filter @workspace/db exec drizzle-kit migrate
 ```
 
-Apply migrations to a new/test database first. Do not run migrations against production until the schema change has been reviewed and a backup is available.
+Migration `0003_internal_estimate_approval` updates the database trigger so the office can record approval of a saved draft. Apply it to the same database the Replit deployment uses before releasing this version. Confirm the migration history and take a backup first. If the tables were originally created outside Drizzle, verify the schema and migration history before running the migration command.
 
-## Security and operations notes
+For a customer or estimate API error on the published app, check the API deployment logs and verify that its `DATABASE_URL` points to the intended database. The `/api/healthz` endpoint only confirms the HTTP server is running.
 
-- Serve the internal app and API over HTTPS in production. The session cookie is `HttpOnly`, signed, and short-lived; unsafe authenticated requests also require a same-origin browser origin.
-- Use a private deployment or access-controlled hosting in addition to the app passphrase. Do not publish internal APIs as an unauthenticated public service.
-- Customers do not sign in. Their approval page is reachable only with its high-entropy token and records typed-name acceptance against the specific estimate version.
-- Email delivery uses SMTP so the app can work with a business mailbox or an email provider that supplies SMTP credentials. No message is sent during development or migration.
-- Dispatch applies team-member weekly availability and a 30-minute buffer before and after assigned jobs. Confirm `BUSINESS_TIME_ZONE` before relying on those checks; it affects API validation, not the viewer's browser time zone.
-- Service plans are intended for recurring lawn-care and landscaping visits. Handyman and construction work can be created and quoted as individual fixed-price jobs.
+## Operations notes
+
+- Replit's **Private** access setting is required because owner-facing API routes no longer ask for an app password.
+- Customers do not have an app account. Estimate email delivery uses SMTP and attaches the estimate/service-agreement documents; email settings must be present to send.
+- If an emailed customer approval link must work for someone without Replit access, use a separately hosted customer-facing route rather than making this whole app public.
+- Dispatch applies team-member weekly availability and a 30-minute buffer before and after assigned jobs.
+- Service plans support recurring lawn-care and landscaping visits; handyman and construction jobs can be quoted as individual fixed-price work.

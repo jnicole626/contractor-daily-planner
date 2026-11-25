@@ -3,15 +3,11 @@ import { useEffect, useState, type ComponentType } from "react";
 import { modules as discoveredModules } from "./.generated/mockup-components";
 import { DispatchBoard } from "@/components/mockups/job-planners/DispatchBoard";
 import { EstimateBuilder } from "@/components/mockups/job-planners/EstimateBuilder";
-import { EstimateApproval } from "@/components/mockups/job-planners/EstimateApproval";
 import { EstimateManager } from "@/components/mockups/job-planners/EstimateManager";
-import { ChangeOrderApproval } from "@/components/mockups/job-planners/ChangeOrderApproval";
 import { ServicePlans } from "@/components/mockups/job-planners/ServicePlans";
 import { TeamManager } from "@/components/mockups/job-planners/TeamManager";
 import { JobOperations } from "@/components/mockups/job-planners/JobOperations";
 import { InvoiceManager } from "@/components/mockups/job-planners/InvoiceManager";
-import { LoginScreen } from "@/components/mockups/job-planners/LoginScreen";
-import { checkPrivateSession, signOut } from "@/lib/auth-actions";
 
 type ModuleMap = Record<string, () => Promise<Record<string, unknown>>>;
 
@@ -158,90 +154,38 @@ function getPreviewPath(): string | null {
 }
 
 function App() {
-  const [authState, setAuthState] = useState<"checking" | "signed-in" | "signed-out" | "unavailable">("checking");
-  const [authError, setAuthError] = useState("");
   const basePath = getBasePath();
   const pathname = window.location.pathname;
   const localPath = basePath && pathname.startsWith(basePath)
     ? pathname.slice(basePath.length) || "/"
     : pathname;
-  const approvalMatch = localPath.match(/^\/approval\/([^/]+)\/?$/);
-  const changeOrderMatch = localPath.match(/^\/change-order\/([^/]+)\/?$/);
   const previewPath = getPreviewPath();
 
-  useEffect(() => {
-    let active = true;
-    checkPrivateSession()
-      .then((authenticated) => {
-        if (active) setAuthState(authenticated ? "signed-in" : "signed-out");
-      })
-      .catch((error: unknown) => {
-        if (!active) return;
-        setAuthState("unavailable");
-        setAuthError(error instanceof Error ? error.message : "The app server could not be reached.");
-      });
-    return () => { active = false; };
-  }, []);
-
-  if (approvalMatch) {
-    return <EstimateApproval token={decodeURIComponent(approvalMatch[1])} />;
-  }
-  if (changeOrderMatch) {
-    return <ChangeOrderApproval token={decodeURIComponent(changeOrderMatch[1])} />;
-  }
-
-  if (authState === "checking") {
-    return <main className="grid min-h-screen place-items-center bg-[#f3f1eb] text-stone-600">Checking private session…</main>;
-  }
-
-  if (authState === "unavailable") {
-    return <main className="grid min-h-screen place-items-center bg-[#f3f1eb] p-6 text-center"><div><h1 className="text-xl font-black text-stone-900">App server unavailable</h1><p className="mt-2 text-sm text-stone-600">{authError}</p><button type="button" onClick={() => window.location.reload()} className="mt-4 rounded-lg bg-emerald-700 px-4 py-2 font-bold text-white">Retry</button></div></main>;
-  }
-
-  if (authState === "signed-out") {
-    return <LoginScreen onSignedIn={() => setAuthState("signed-in")} />;
-  }
-
-  const handleSignOut = async () => {
-    try {
-      await signOut();
-    } finally {
-      setAuthState("signed-out");
-    }
-  };
-
-  let privatePage = <Gallery />;
-
+  let page = <Gallery />;
   const cleanPath = localPath.replace(/\/$/, "");
   const editEstimateMatch = cleanPath.match(/^\/estimates\/([^/]+)\/edit$/);
   const jobMatch = cleanPath.match(/^\/jobs\/([^/]+)$/);
 
   if (cleanPath === "/dispatch") {
-    privatePage = <DispatchBoard />;
+    page = <DispatchBoard />;
   } else if (cleanPath === "/estimates") {
-    privatePage = <EstimateManager />;
+    page = <EstimateManager />;
   } else if (cleanPath === "/estimates/new") {
-    privatePage = <EstimateBuilder />;
+    page = <EstimateBuilder />;
   } else if (editEstimateMatch) {
-    privatePage = <EstimateBuilder initialEstimateId={decodeURIComponent(editEstimateMatch[1])} />;
+    page = <EstimateBuilder initialEstimateId={decodeURIComponent(editEstimateMatch[1])} />;
   } else if (jobMatch) {
-    privatePage = <JobOperations jobId={decodeURIComponent(jobMatch[1])} />;
+    page = <JobOperations jobId={decodeURIComponent(jobMatch[1])} />;
   } else if (cleanPath === "/service-plans") {
-    privatePage = <ServicePlans />;
+    page = <ServicePlans />;
   } else if (cleanPath === "/team") {
-    privatePage = <TeamManager />;
+    page = <TeamManager />;
   } else if (cleanPath === "/invoices") {
-    privatePage = <InvoiceManager />;
+    page = <InvoiceManager />;
   } else if (previewPath) {
-    privatePage = (
-      <PreviewRenderer
-        componentPath={previewPath}
-        modules={discoveredModules}
-      />
-    );
+    page = <PreviewRenderer componentPath={previewPath} modules={discoveredModules} />;
   }
 
-  return <><button type="button" onClick={() => void handleSignOut()} className="fixed right-4 top-4 z-50 rounded-lg border border-stone-300 bg-white/95 px-3 py-2 text-sm font-bold text-stone-700 shadow-sm hover:bg-white">Sign out</button>{privatePage}</>;
+  return page;
 }
-
 export default App;

@@ -8,7 +8,6 @@ export interface EstimateActionResult {
   jobNumber: string;
   status: "draft" | "sent";
   totalCents: number;
-  approvalPath: string | null;
 }
 
 export interface ManagedEstimate {
@@ -67,48 +66,6 @@ export interface EmailEstimateResult {
   sentAt: string;
 }
 
-export interface PublicEstimate {
-  estimateId: string;
-  estimateNumber: string;
-  estimateStatus: string;
-  versionId: string;
-  versionNumber: number;
-  versionStatus: string;
-  pricingMethod: "fixed_price" | "hourly";
-  serviceType: string;
-  jobTitle: string;
-  jobNumber: string;
-  customerName: string;
-  propertyAddress: string;
-  scopeSummary: string;
-  exclusions: string | null;
-  assumptions: string | null;
-  lineItems: Array<{
-    id: string;
-    category: string;
-    description: string;
-    quantity: number;
-    unit: string;
-    unitPriceCents: number;
-    lineTotalCents: number;
-  }>;
-  currency: string;
-  subtotalCents: number;
-  discountCents: number;
-  taxCents: number;
-  totalCents: number;
-  depositDueCents: number;
-  paymentTerms: string | null;
-  scheduleTerms: string | null;
-  fixedPriceStatement: string;
-  expirationDate: string | null;
-  sentAt: string | null;
-  acceptedAt: string | null;
-  acceptedByName: string | null;
-  declinedAt: string | null;
-  declinedByName: string | null;
-  declineReason: string | null;
-}
 
 export interface DispatchJob {
   jobId: string;
@@ -204,36 +161,7 @@ export function createEstimateRevision(estimateId: string, estimate: FixedPriceE
   });
 }
 
-export function revokeEstimateApproval(estimateId: string): Promise<{ revoked: true; estimateId: string }> {
-  return apiRequest(`/api/estimates/${encodeURIComponent(estimateId)}/revoke`, {
-    method: "POST",
-    body: JSON.stringify({}),
-  });
-}
 
-export function getPublicEstimate(token: string): Promise<PublicEstimate> {
-  return apiRequest<PublicEstimate>(`/api/estimates/public/${encodeURIComponent(token)}`);
-}
-
-export function acceptPublicEstimate(
-  token: string,
-  input: { signatureName: string; email: string; agreed: true },
-): Promise<{ accepted: true; acceptedAt: string; signatureName: string }> {
-  return apiRequest(`/api/estimates/public/${encodeURIComponent(token)}/accept`, {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
-}
-
-export function declinePublicEstimate(
-  token: string,
-  input: { name: string; reason: string },
-): Promise<{ declined: true; declinedAt: string }> {
-  return apiRequest(`/api/estimates/public/${encodeURIComponent(token)}/decline`, {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
-}
 
 export async function getDispatchJobs(): Promise<DispatchJob[]> {
   const result = await apiRequest<{ jobs: DispatchJob[] }>("/api/dispatch/approved");

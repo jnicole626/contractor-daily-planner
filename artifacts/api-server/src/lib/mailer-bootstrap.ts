@@ -2,7 +2,7 @@ import nodemailer from "nodemailer";
 import {
   getSmtpMailerConfiguration,
   MailerConfigurationError,
-  setEstimateApprovalEmailTransport,
+  setEstimateEmailTransport,
   type SmtpMailerConfiguration,
 } from "./mailer";
 
@@ -13,7 +13,7 @@ export function initializeEstimateMailer(): void {
     configuration = getSmtpMailerConfiguration();
   } catch (error) {
     if (error instanceof MailerConfigurationError) {
-      setEstimateApprovalEmailTransport(undefined);
+      setEstimateEmailTransport(undefined);
       return;
     }
     throw error;
@@ -31,7 +31,7 @@ export function initializeEstimateMailer(): void {
     },
   });
 
-  setEstimateApprovalEmailTransport({
+  setEstimateEmailTransport({
     async send(message) {
       const receipt = await transporter.sendMail(message);
       return {

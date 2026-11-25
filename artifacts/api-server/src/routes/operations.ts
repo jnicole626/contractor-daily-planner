@@ -2,7 +2,6 @@ import { randomBytes } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { Router, type IRouter, type Request, type Response } from "express";
 import { z } from "zod/v4";
-import { requirePrivateAuth } from "../lib/private-auth";
 import {
   changeOrders,
   customers,
@@ -62,10 +61,6 @@ function param(req: Request, res: Response, name: string): string | null {
 
 function makeNumber(prefix: string) {
   return `${prefix}-${new Date().getUTCFullYear()}-${randomBytes(4).toString("hex").toUpperCase()}`;
-}
-
-function newPublicToken() {
-  return randomBytes(32).toString("base64url");
 }
 
 function publicChangeOrderPath(token: string) {
@@ -200,13 +195,29 @@ const jobSchema = z.object({
   if (value.scheduledStart && value.scheduledEnd && new Date(value.scheduledEnd) < new Date(value.scheduledStart)) ctx.addIssue({ code: "custom", path: ["scheduledEnd"], message: "The end must not precede the start." });
 });
 
+const customerSchema = z.object({
+  name: z.string().trim().min(1).max(180),
+  email: z.union([z.string().trim().email().max(254), z.literal("")]).optional().default(""),
+  phone: z.string().trim().max(80).optional().default(""),
+  notes: z.string().trim().max(10_000).optional().default(""),
+  property: z.object({
+    label: z.string().trim().max(120).optional().default("Primary property"),
+    addressLine1: z.string().trim().min(1).max(240),
+    addressLine2: z.string().trim().max(240).optional().default(""),
+    city: z.string().trim().max(120).optional().default(""),
+    region: z.string().trim().max(80).optional().default("TX"),
+    postalCode: z.string().trim().max(20).optional().default(""),
+    accessNotes: z.string().trim().max(2_000).optional().default(""),
+  }),
+});
+
 const weatherRescheduleSchema = z.object({
   scheduledStart: z.string().datetime({ offset: true }),
   scheduledEnd: z.string().datetime({ offset: true }),
   weatherDelayReason: z.string().trim().min(1).max(2_000),
 }).refine((value) => new Date(value.scheduledEnd) > new Date(value.scheduledStart), { path: ["scheduledEnd"], message: "The end must be after the start." });
 
-router.get("/customers", requirePrivateAuth, async (req, res) => {
+router.get("/customers", async (req, res) => {
   try {
     const rows = await db.select({ customer: customers, property: properties })
       .from(customers).leftJoin(properties, eq(properties.customerId, customers.id))
@@ -231,7 +242,29 @@ router.get("/customers", requirePrivateAuth, async (req, res) => {
   }
 });
 
-router.get("/service-plans", requirePrivateAuth, async (req, res) => {
+router.post("/customers", async (req, res) => {
+  const parsed = customerSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid customer.", details: parsed.error.flatten() });
+  try {
+    const result = await db.transaction(async (tx) => {
+      const [customer] = await tx.insert(customers).values({
+        name: parsed.data.name, email: parsed.data.email || null, phone: parsed.data.phone || null, notes: parsed.data.notes || null,
+      }).returning();
+      const [property] = await tx.insert(properties).values({
+        customerId: customer.id, label: parsed.data.property.label || "Primary property",
+        addressLine1: parsed.data.property.addressLine1, addressLine2: parsed.data.property.addressLine2 || null,
+        city: parsed.data.property.city || null, region: parsed.data.property.region || null,
+        postalCode: parsed.data.property.postalCode || null, accessNotes: parsed.data.property.accessNotes || null, countryCode: "US",
+      }).returning();
+      return { customer, property };
+    });
+    return res.status(201).json(result);
+  } catch (error) {
+    return handleError(req, res, error, "Could not create customer.");
+  }
+});
+
+router.get("/service-plans", async (req, res) => {
   try {
     return res.json({ servicePlans: await db.select().from(servicePlans).orderBy(servicePlans.nextServiceDate, servicePlans.title) });
   } catch (error) {
@@ -239,7 +272,7 @@ router.get("/service-plans", requirePrivateAuth, async (req, res) => {
   }
 });
 
-router.post("/service-plans", requirePrivateAuth, async (req, res) => {
+router.post("/service-plans", async (req, res) => {
   const parsed = planSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid service plan.", details: parsed.error.flatten() });
   try {
@@ -251,7 +284,7 @@ router.post("/service-plans", requirePrivateAuth, async (req, res) => {
   }
 });
 
-router.put("/service-plans/:planId", requirePrivateAuth, async (req, res) => {
+router.put("/service-plans/:planId", async (req, res) => {
   const planId = param(req, res, "planId");
   if (!planId) return;
   const parsed = planSchema.safeParse(req.body);
@@ -266,7 +299,7 @@ router.put("/service-plans/:planId", requirePrivateAuth, async (req, res) => {
   }
 });
 
-router.post("/service-plans/:planId/generate-next-visit", requirePrivateAuth, async (req, res) => {
+router.post("/service-plans/:planId/generate-next-visit", async (req, res) => {
   const planId = param(req, res, "planId");
   if (!planId) return;
   try {
@@ -292,7 +325,7 @@ router.post("/service-plans/:planId/generate-next-visit", requirePrivateAuth, as
   }
 });
 
-router.get("/team-members", requirePrivateAuth, async (req, res) => {
+router.get("/team-members", async (req, res) => {
   try {
     const [members, availability] = await Promise.all([
       db.select().from(teamMembers).orderBy(teamMembers.name),
@@ -304,7 +337,7 @@ router.get("/team-members", requirePrivateAuth, async (req, res) => {
   }
 });
 
-router.post("/team-members", requirePrivateAuth, async (req, res) => {
+router.post("/team-members", async (req, res) => {
   const parsed = teamSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid team member.", details: parsed.error.flatten() });
   try {
@@ -322,7 +355,7 @@ router.post("/team-members", requirePrivateAuth, async (req, res) => {
   }
 });
 
-router.put("/team-members/:teamMemberId/availability", requirePrivateAuth, async (req, res) => {
+router.put("/team-members/:teamMemberId/availability", async (req, res) => {
   const teamMemberId = param(req, res, "teamMemberId");
   if (!teamMemberId) return;
   const parsed = availabilitySchema.safeParse(req.body);
@@ -341,7 +374,7 @@ router.put("/team-members/:teamMemberId/availability", requirePrivateAuth, async
   }
 });
 
-router.get("/jobs", requirePrivateAuth, async (req, res) => {
+router.get("/jobs", async (req, res) => {
   try {
     const result = await db.select({ job: jobs, customerName: customers.name, propertyAddress: properties.addressLine1 })
       .from(jobs).innerJoin(customers, eq(customers.id, jobs.customerId)).innerJoin(properties, eq(properties.id, jobs.propertyId))
@@ -352,7 +385,7 @@ router.get("/jobs", requirePrivateAuth, async (req, res) => {
   }
 });
 
-router.post("/jobs", requirePrivateAuth, async (req, res) => {
+router.post("/jobs", async (req, res) => {
   const parsed = jobSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid job.", details: parsed.error.flatten() });
   try {
@@ -370,7 +403,35 @@ router.post("/jobs", requirePrivateAuth, async (req, res) => {
   }
 });
 
-router.post("/jobs/:jobId/weather-reschedule", requirePrivateAuth, async (req, res) => {
+const jobScheduleSchema = z.object({
+  scheduledStart: z.string().datetime({ offset: true }),
+  scheduledEnd: z.string().datetime({ offset: true }),
+}).refine((value) => new Date(value.scheduledEnd) > new Date(value.scheduledStart));
+
+router.post("/jobs/:jobId/schedule", async (req, res) => {
+  const jobId = param(req, res, "jobId");
+  if (!jobId) return;
+  const parsed = jobScheduleSchema.safeParse(req.body);
+  if (!parsed.success) return fail(res, 400, "Choose a start time and a later end time.");
+
+  try {
+    const scheduledStart = new Date(parsed.data.scheduledStart);
+    const scheduledEnd = new Date(parsed.data.scheduledEnd);
+    const { dateKey } = businessTimeParts(scheduledStart);
+    if (dateKey !== businessTimeParts(scheduledEnd).dateKey) {
+      return fail(res, 400, "The job must start and end on the same business day.");
+    }
+    const [job] = await db.update(jobs).set({
+      status: "scheduled", scheduledStart, scheduledEnd, serviceDate: dateKey,
+    }).where(and(eq(jobs.id, jobId), eq(jobs.status, "approved"))).returning();
+    if (!job) return fail(res, 409, "This job is no longer waiting to be scheduled. Refresh the job list.");
+    return res.json({ job });
+  } catch (error) {
+    return handleError(req, res, error, "Could not schedule this job.");
+  }
+});
+
+router.post("/jobs/:jobId/weather-reschedule", async (req, res) => {
   const jobId = param(req, res, "jobId");
   if (!jobId) return;
   const parsed = weatherRescheduleSchema.safeParse(req.body);
@@ -436,7 +497,7 @@ router.post("/jobs/:jobId/weather-reschedule", requirePrivateAuth, async (req, r
   }
 });
 
-router.get("/jobs/:jobId/schedule-history", requirePrivateAuth, async (req, res) => {
+router.get("/jobs/:jobId/schedule-history", async (req, res) => {
   const jobId = param(req, res, "jobId");
   if (!jobId) return;
   try {
@@ -447,7 +508,7 @@ router.get("/jobs/:jobId/schedule-history", requirePrivateAuth, async (req, res)
   }
 });
 
-router.post("/jobs/:jobId/start", requirePrivateAuth, async (req, res) => {
+router.post("/jobs/:jobId/start", async (req, res) => {
   const jobId = param(req, res, "jobId");
   if (!jobId) return;
   try {
@@ -545,7 +606,7 @@ function readImage(req: Request): Promise<Buffer> {
   });
 }
 
-router.patch("/team-members/:teamMemberId", requirePrivateAuth, async (req, res) => {
+router.patch("/team-members/:teamMemberId", async (req, res) => {
   const teamMemberId = param(req, res, "teamMemberId");
   if (!teamMemberId) return;
   const parsed = teamUpdateSchema.safeParse(req.body);
@@ -560,7 +621,7 @@ router.patch("/team-members/:teamMemberId", requirePrivateAuth, async (req, res)
   }
 });
 
-router.get("/jobs/:jobId", requirePrivateAuth, async (req, res) => {
+router.get("/jobs/:jobId", async (req, res) => {
   const jobId = param(req, res, "jobId");
   if (!jobId) return;
   try {
@@ -585,7 +646,7 @@ router.get("/jobs/:jobId", requirePrivateAuth, async (req, res) => {
   }
 });
 
-router.patch("/jobs/:jobId", requirePrivateAuth, async (req, res) => {
+router.patch("/jobs/:jobId", async (req, res) => {
   const jobId = param(req, res, "jobId");
   if (!jobId) return;
   const parsed = jobUpdateSchema.safeParse(req.body);
@@ -605,7 +666,7 @@ router.patch("/jobs/:jobId", requirePrivateAuth, async (req, res) => {
   }
 });
 
-router.post("/jobs/:jobId/team-members", requirePrivateAuth, async (req, res) => {
+router.post("/jobs/:jobId/team-members", async (req, res) => {
   const jobId = param(req, res, "jobId");
   if (!jobId) return;
   const parsed = jobMemberSchema.safeParse(req.body);
@@ -655,7 +716,7 @@ router.post("/jobs/:jobId/team-members", requirePrivateAuth, async (req, res) =>
   }
 });
 
-router.delete("/jobs/:jobId/team-members/:teamMemberId", requirePrivateAuth, async (req, res) => {
+router.delete("/jobs/:jobId/team-members/:teamMemberId", async (req, res) => {
   const jobId = param(req, res, "jobId");
   const teamMemberId = param(req, res, "teamMemberId");
   if (!jobId || !teamMemberId) return;
@@ -668,7 +729,7 @@ router.delete("/jobs/:jobId/team-members/:teamMemberId", requirePrivateAuth, asy
   }
 });
 
-router.get("/jobs/:jobId/tasks", requirePrivateAuth, async (req, res) => {
+router.get("/jobs/:jobId/tasks", async (req, res) => {
   const jobId = param(req, res, "jobId");
   if (!jobId) return;
   try {
@@ -678,7 +739,7 @@ router.get("/jobs/:jobId/tasks", requirePrivateAuth, async (req, res) => {
   }
 });
 
-router.post("/jobs/:jobId/tasks", requirePrivateAuth, async (req, res) => {
+router.post("/jobs/:jobId/tasks", async (req, res) => {
   const jobId = param(req, res, "jobId");
   if (!jobId) return;
   const parsed = taskCreateSchema.safeParse(req.body);
@@ -693,7 +754,7 @@ router.post("/jobs/:jobId/tasks", requirePrivateAuth, async (req, res) => {
   }
 });
 
-router.patch("/jobs/:jobId/tasks/:taskId", requirePrivateAuth, async (req, res) => {
+router.patch("/jobs/:jobId/tasks/:taskId", async (req, res) => {
   const jobId = param(req, res, "jobId");
   const taskId = param(req, res, "taskId");
   if (!jobId || !taskId) return;
@@ -708,7 +769,7 @@ router.patch("/jobs/:jobId/tasks/:taskId", requirePrivateAuth, async (req, res) 
   }
 });
 
-router.post("/jobs/:jobId/tasks/:taskId/complete", requirePrivateAuth, async (req, res) => {
+router.post("/jobs/:jobId/tasks/:taskId/complete", async (req, res) => {
   const jobId = param(req, res, "jobId");
   const taskId = param(req, res, "taskId");
   if (!jobId || !taskId) return;
@@ -731,7 +792,7 @@ router.post("/jobs/:jobId/tasks/:taskId/complete", requirePrivateAuth, async (re
   }
 });
 
-router.get("/jobs/:jobId/photos", requirePrivateAuth, async (req, res) => {
+router.get("/jobs/:jobId/photos", async (req, res) => {
   const jobId = param(req, res, "jobId");
   if (!jobId) return;
   try {
@@ -743,7 +804,7 @@ router.get("/jobs/:jobId/photos", requirePrivateAuth, async (req, res) => {
   }
 });
 
-router.post("/jobs/:jobId/photos", requirePrivateAuth, async (req, res) => {
+router.post("/jobs/:jobId/photos", async (req, res) => {
   const jobId = param(req, res, "jobId");
   if (!jobId) return;
   const contentType = req.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
@@ -766,7 +827,7 @@ router.post("/jobs/:jobId/photos", requirePrivateAuth, async (req, res) => {
   }
 });
 
-router.get("/jobs/:jobId/photos/:photoId/content", requirePrivateAuth, async (req, res) => {
+router.get("/jobs/:jobId/photos/:photoId/content", async (req, res) => {
   const jobId = param(req, res, "jobId");
   const photoId = param(req, res, "photoId");
   if (!jobId || !photoId) return;
@@ -806,7 +867,7 @@ const changeOrderSchema = z.object({
 const approvalSchema = z.object({ signatureName: z.string().trim().min(2).max(180), agreed: z.literal(true) });
 const declineSchema = z.object({ name: z.string().trim().max(180).optional().default(""), reason: z.string().trim().max(2_000).optional().default("") });
 
-router.post("/jobs/:jobId/complete", requirePrivateAuth, async (req, res) => {
+router.post("/jobs/:jobId/complete", async (req, res) => {
   const jobId = param(req, res, "jobId");
   if (!jobId) return;
   const parsed = completionSchema.safeParse(req.body);
@@ -857,7 +918,7 @@ router.post("/jobs/:jobId/complete", requirePrivateAuth, async (req, res) => {
   }
 });
 
-router.get("/invoices", requirePrivateAuth, async (req, res) => {
+router.get("/invoices", async (req, res) => {
   try {
     const result = await db.select({ invoice: invoices, jobNumber: jobs.jobNumber, jobTitle: jobs.title, customerName: customers.name })
       .from(invoices).innerJoin(jobs, eq(jobs.id, invoices.jobId)).innerJoin(customers, eq(customers.id, jobs.customerId)).orderBy(invoices.createdAt);
@@ -867,7 +928,7 @@ router.get("/invoices", requirePrivateAuth, async (req, res) => {
   }
 });
 
-router.get("/invoices/:invoiceId", requirePrivateAuth, async (req, res) => {
+router.get("/invoices/:invoiceId", async (req, res) => {
   const invoiceId = param(req, res, "invoiceId");
   if (!invoiceId) return;
   try {
@@ -880,7 +941,7 @@ router.get("/invoices/:invoiceId", requirePrivateAuth, async (req, res) => {
   }
 });
 
-router.post("/invoices/:invoiceId/issue", requirePrivateAuth, async (req, res) => {
+router.post("/invoices/:invoiceId/issue", async (req, res) => {
   const invoiceId = param(req, res, "invoiceId");
   if (!invoiceId) return;
   try {
@@ -896,7 +957,7 @@ router.post("/invoices/:invoiceId/issue", requirePrivateAuth, async (req, res) =
   }
 });
 
-router.post("/invoices/:invoiceId/payments", requirePrivateAuth, async (req, res) => {
+router.post("/invoices/:invoiceId/payments", async (req, res) => {
   const invoiceId = param(req, res, "invoiceId");
   if (!invoiceId) return;
   const parsed = paymentSchema.safeParse(req.body);
@@ -927,7 +988,7 @@ router.post("/invoices/:invoiceId/payments", requirePrivateAuth, async (req, res
   }
 });
 
-router.get("/jobs/:jobId/change-orders", requirePrivateAuth, async (req, res) => {
+router.get("/jobs/:jobId/change-orders", async (req, res) => {
   const jobId = param(req, res, "jobId");
   if (!jobId) return;
   try {
@@ -938,7 +999,7 @@ router.get("/jobs/:jobId/change-orders", requirePrivateAuth, async (req, res) =>
   }
 });
 
-router.post("/jobs/:jobId/change-orders", requirePrivateAuth, async (req, res) => {
+router.post("/jobs/:jobId/change-orders", async (req, res) => {
   const jobId = param(req, res, "jobId");
   if (!jobId) return;
   const parsed = changeOrderSchema.safeParse(req.body);
@@ -953,7 +1014,7 @@ router.post("/jobs/:jobId/change-orders", requirePrivateAuth, async (req, res) =
   }
 });
 
-router.put("/change-orders/:changeOrderId", requirePrivateAuth, async (req, res) => {
+router.put("/change-orders/:changeOrderId", async (req, res) => {
   const changeOrderId = param(req, res, "changeOrderId");
   if (!changeOrderId) return;
   const parsed = changeOrderSchema.safeParse(req.body);
@@ -965,110 +1026,6 @@ router.put("/change-orders/:changeOrderId", requirePrivateAuth, async (req, res)
     return res.json({ changeOrder });
   } catch (error) {
     return handleError(req, res, error, "Could not update change order.");
-  }
-});
-
-router.post("/change-orders/:changeOrderId/send", requirePrivateAuth, async (req, res) => {
-  const changeOrderId = param(req, res, "changeOrderId");
-  if (!changeOrderId) return;
-  try {
-    const result = await db.transaction(async (tx) => {
-      const token = newPublicToken();
-      const [changeOrder] = await tx.update(changeOrders).set({ status: "sent", publicToken: token, sentAt: new Date() })
-        .where(and(eq(changeOrders.id, changeOrderId), eq(changeOrders.status, "draft"))).returning();
-      if (!changeOrder) throw new RouteError(409, "Only a draft change order can be sent.");
-      return { changeOrder, approvalPath: publicChangeOrderPath(token) };
-    });
-    return res.json(result);
-  } catch (error) {
-    return handleError(req, res, error, "Could not send change order for review.");
-  }
-});
-
-// These routes deliberately have no private-auth middleware. The 256-bit public
-// token is the sole access capability; no customer data is exposed beyond this order.
-router.get("/change-orders/public/:token", async (req, res) => {
-  const token = getToken(req);
-  if (!token) return fail(res, 400, "A change-order review token is required.");
-  try {
-    const row = await db.transaction(async (tx) => {
-      const [found] = await tx.select({
-        id: changeOrders.id, changeOrderNumber: changeOrders.changeOrderNumber, status: changeOrders.status,
-        title: changeOrders.title, description: changeOrders.description, fixedPriceCents: changeOrders.fixedPriceCents,
-        currency: changeOrders.currency, sentAt: changeOrders.sentAt, viewedAt: changeOrders.viewedAt,
-        acceptedAt: changeOrders.acceptedAt, acceptedByName: changeOrders.acceptedByName,
-        jobNumber: jobs.jobNumber, jobTitle: jobs.title, propertyAddress: properties.addressLine1,
-      }).from(changeOrders).innerJoin(jobs, eq(jobs.id, changeOrders.jobId)).innerJoin(properties, eq(properties.id, jobs.propertyId))
-        .where(eq(changeOrders.publicToken, token)).limit(1);
-      if (!found || found.status === "draft") throw new RouteError(404, "This change-order link is invalid or unavailable.");
-      if (found.status === "sent") {
-        const viewedAt = new Date();
-        const [viewed] = await tx.update(changeOrders).set({ status: "viewed", viewedAt })
-          .where(and(eq(changeOrders.id, found.id), eq(changeOrders.status, "sent"))).returning({ id: changeOrders.id });
-        if (viewed) {
-          found.status = "viewed";
-          found.viewedAt = viewedAt;
-        }
-      }
-      return found;
-    });
-    return res.json(row);
-  } catch (error) {
-    return handleError(req, res, error, "Could not load this change order.");
-  }
-});
-
-function getToken(req: Request) {
-  const raw = req.params.token;
-  const token = Array.isArray(raw) ? raw[0] : raw;
-  return token && token.length >= 32 && token.length <= 200 ? token : null;
-}
-
-router.post("/change-orders/public/:token/accept", async (req, res) => {
-  const token = getToken(req);
-  if (!token) return fail(res, 400, "A change-order review token is required.");
-  const parsed = approvalSchema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: "Enter your name and confirm acceptance." });
-  try {
-    const result = await db.transaction(async (tx) => {
-      const [order] = await tx.select().from(changeOrders).where(eq(changeOrders.publicToken, token)).limit(1);
-      if (!order) throw new RouteError(404, "Change order not found.");
-      if (!["sent", "viewed"].includes(order.status)) throw new RouteError(409, "This change order is not open for approval.");
-      const acceptedAt = new Date();
-      const snapshot = JSON.stringify({ changeOrderNumber: order.changeOrderNumber, title: order.title, description: order.description, fixedPriceCents: order.fixedPriceCents, currency: order.currency, acceptedAt: acceptedAt.toISOString() });
-      const [updated] = await tx.update(changeOrders).set({
-        status: "accepted", acceptedAt, acceptedByName: parsed.data.signatureName,
-        acceptanceMethod: "typed_signature", acceptanceTermsSnapshot: snapshot,
-      }).where(and(eq(changeOrders.id, order.id), inArray(changeOrders.status, ["sent", "viewed"]))).returning();
-      if (!updated) throw new RouteError(409, "This change order was already processed.");
-      return { accepted: true, acceptedAt: acceptedAt.toISOString(), signatureName: parsed.data.signatureName };
-    });
-    return res.json(result);
-  } catch (error) {
-    return handleError(req, res, error, "Could not record change-order approval.");
-  }
-});
-
-router.post("/change-orders/public/:token/decline", async (req, res) => {
-  const token = getToken(req);
-  if (!token) return fail(res, 400, "A change-order review token is required.");
-  const parsed = declineSchema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: "Invalid decline response.", details: parsed.error.flatten() });
-  try {
-    const result = await db.transaction(async (tx) => {
-      const [order] = await tx.select().from(changeOrders).where(eq(changeOrders.publicToken, token)).limit(1);
-      if (!order) throw new RouteError(404, "Change order not found.");
-      if (!["sent", "viewed"].includes(order.status)) throw new RouteError(409, "This change order is not open for a response.");
-      const declinedAt = new Date();
-      const [updated] = await tx.update(changeOrders).set({
-        status: "declined", declinedAt, declinedByName: parsed.data.name || null, declineReason: parsed.data.reason || null,
-      }).where(and(eq(changeOrders.id, order.id), inArray(changeOrders.status, ["sent", "viewed"]))).returning();
-      if (!updated) throw new RouteError(409, "This change order was already processed.");
-      return { declined: true, declinedAt: declinedAt.toISOString() };
-    });
-    return res.json(result);
-  } catch (error) {
-    return handleError(req, res, error, "Could not record change-order decline.");
   }
 });
 

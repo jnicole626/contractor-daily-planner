@@ -1,0 +1,28 @@
+kind = "web"
+previewPath = "/"
+title = "Contractor Planner"
+description = "A field-ready operations planner and bid generator for handyman, lawn care, and landscape contractors. Build estimates, manage service line items, save drafts, and prepare bids for approval."
+version = "1.0.0"
+id = "artifacts/contractor-planner"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 23291
+
+[services.development]
+run = "pnpm --filter @workspace/contractor-planner run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/contractor-planner", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/contractor-planner/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "23291"
+BASE_PATH = "/"

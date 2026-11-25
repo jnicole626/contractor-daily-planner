@@ -2,7 +2,7 @@
  * Provider-neutral mail boundary for estimate approval notifications.
  *
  * This module deliberately does not import an SMTP client. Register an adapter during
- * application bootstrap with `setEstimateApprovalEmailTransport`; that adapter can wrap
+ * application bootstrap with `setEstimateEmailTransport`; that adapter can wrap
  * any SMTP provider/library and must return the provider's delivery receipt. This keeps
  * credentials and provider-specific setup out of route handlers.
  */
@@ -13,7 +13,6 @@ export const REQUIRED_MAILER_ENVIRONMENT_VARIABLES = [
   "SMTP_USER",
   "SMTP_PASS",
   "ESTIMATE_FROM_EMAIL",
-  "PUBLIC_APP_URL",
 ] as const;
 
 export type RequiredMailerEnvironmentVariable =
@@ -26,7 +25,6 @@ export const MAILER_ENVIRONMENT_REQUIREMENTS = [
   "SMTP_USER: SMTP authentication username.",
   "SMTP_PASS: SMTP authentication password or provider-issued SMTP token.",
   "ESTIMATE_FROM_EMAIL: verified sender address for estimate notifications.",
-  "PUBLIC_APP_URL: public http(s) base URL used to resolve relative approval links.",
 ] as const;
 
 function environmentHelp() {
@@ -51,7 +49,7 @@ export class MailerConfigurationError extends Error {
 export class MailerTransportNotConfiguredError extends Error {
   constructor() {
     super(
-      "No estimate approval mail transport is configured. Register a provider-neutral SMTP adapter with setEstimateApprovalEmailTransport before sending. " +
+      "No estimate email transport is configured. Register a provider-neutral SMTP adapter with setEstimateEmailTransport before sending. " +
         environmentHelp(),
     );
     this.name = "MailerTransportNotConfiguredError";
@@ -64,7 +62,12 @@ export interface SmtpMailerConfiguration {
   user: string;
   pass: string;
   fromEmail: string;
-  publicAppUrl: string;
+}
+
+export interface MailAttachment {
+  filename: string;
+  content: Buffer;
+  contentType: string;
 }
 
 export interface OutboundEmail {
@@ -73,6 +76,7 @@ export interface OutboundEmail {
   subject: string;
   text: string;
   html: string;
+  attachments?: MailAttachment[];
 }
 
 /**
@@ -90,41 +94,41 @@ export interface MailTransportReceipt {
  * Minimal adapter contract. For example, an SMTP library's `sendMail` call can be
  * wrapped here without leaking that library into routes or mail templates.
  */
-export interface EstimateApprovalEmailTransport {
+export interface EstimateEmailTransport {
   send(message: OutboundEmail): Promise<MailTransportReceipt>;
 }
 
-export interface SendEstimateApprovalEmailInput {
+export interface SendEstimateEmailInput {
   to: string;
   customerName: string;
   estimateNumber: string;
   jobTitle: string;
   totalCents: number;
   currency: string;
-  approvalUrl: string;
   scopeSummary: string;
+  fixedPriceStatement: string;
+  attachments?: MailAttachment[];
 }
 
-export interface SentEstimateApprovalEmailMetadata {
+export interface SentEstimateEmailMetadata {
   to: string;
   from: string;
   subject: string;
   estimateNumber: string;
-  approvalUrl: string;
   messageId?: string;
   accepted?: readonly string[];
   rejected?: readonly string[];
   response?: string;
 }
 
-let registeredTransport: EstimateApprovalEmailTransport | undefined;
+let registeredTransport: EstimateEmailTransport | undefined;
 
 /**
  * Register the application's SMTP/provider adapter at startup. Passing `undefined`
  * clears the adapter, which is useful for shutdown and isolated tests.
  */
-export function setEstimateApprovalEmailTransport(
-  transport: EstimateApprovalEmailTransport | undefined,
+export function setEstimateEmailTransport(
+  transport: EstimateEmailTransport | undefined,
 ): void {
   registeredTransport = transport;
 }
@@ -158,23 +162,12 @@ export function getSmtpMailerConfiguration(
     throw new MailerConfigurationError("ESTIMATE_FROM_EMAIL must be a single valid email address.");
   }
 
-  const publicAppUrl = env.PUBLIC_APP_URL!.trim();
-  try {
-    const parsedUrl = new URL(publicAppUrl);
-    if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
-      throw new Error("Unsupported protocol");
-    }
-  } catch {
-    throw new MailerConfigurationError("PUBLIC_APP_URL must be an absolute http(s) URL.");
-  }
-
   return {
     host: env.SMTP_HOST!.trim(),
     port,
     user: env.SMTP_USER!.trim(),
     pass: env.SMTP_PASS!,
     fromEmail,
-    publicAppUrl,
   };
 }
 
@@ -182,14 +175,14 @@ export function getSmtpMailerConfiguration(
  * Sends an estimate approval message through the adapter registered at application
  * bootstrap. It never logs secrets or catches/suppresses a provider send failure.
  */
-export async function sendEstimateApprovalEmail(
-  input: SendEstimateApprovalEmailInput,
-): Promise<SentEstimateApprovalEmailMetadata> {
+export async function sendEstimateEmail(
+  input: SendEstimateEmailInput,
+): Promise<SentEstimateEmailMetadata> {
   const configuration = getSmtpMailerConfiguration();
   const transport = registeredTransport;
   if (!transport) throw new MailerTransportNotConfiguredError();
 
-  const message = createEstimateApprovalEmail(input, configuration);
+  const message = createEstimateEmail(input, configuration);
   const receipt = await transport.send(message);
 
   return {
@@ -197,7 +190,6 @@ export async function sendEstimateApprovalEmail(
     from: message.from,
     subject: message.subject,
     estimateNumber: requiredText(input.estimateNumber, "estimateNumber"),
-    approvalUrl: resolveApprovalUrl(input.approvalUrl, configuration.publicAppUrl),
     ...(receipt.messageId === undefined ? {} : { messageId: receipt.messageId }),
     ...(receipt.accepted === undefined ? {} : { accepted: receipt.accepted }),
     ...(receipt.rejected === undefined ? {} : { rejected: receipt.rejected }),
@@ -206,32 +198,35 @@ export async function sendEstimateApprovalEmail(
 }
 
 /** Builds the multipart-ready content used by the registered transport. */
-export function createEstimateApprovalEmail(
-  input: SendEstimateApprovalEmailInput,
-  configuration: Pick<SmtpMailerConfiguration, "fromEmail" | "publicAppUrl">,
+export function createEstimateEmail(
+  input: SendEstimateEmailInput,
+  configuration: Pick<SmtpMailerConfiguration, "fromEmail">,
 ): OutboundEmail {
   const to = requireEmailAddress(input.to, "to");
   const customerName = requiredText(input.customerName, "customerName");
   const estimateNumber = requiredText(input.estimateNumber, "estimateNumber");
   const jobTitle = requiredText(input.jobTitle, "jobTitle");
   const scopeSummary = requiredText(input.scopeSummary, "scopeSummary");
+  const fixedPriceStatement = requiredText(input.fixedPriceStatement, "fixedPriceStatement");
   const currency = requireCurrency(input.currency);
   const total = formatCurrency(input.totalCents, currency);
-  const approvalUrl = resolveApprovalUrl(input.approvalUrl, configuration.publicAppUrl);
-  const subject = `Estimate ${singleLine(estimateNumber)} ready for approval — ${singleLine(jobTitle)}`;
+  const subject = `Solo Stone Services estimate ${singleLine(estimateNumber)} — ${singleLine(jobTitle)}`;
 
   const text = [
+    "SOLO STONE SERVICES",
+    "Fixed-price estimate",
+    "",
     `Hello ${customerName},`,
     "",
-    `Your estimate ${estimateNumber} for ${jobTitle} is ready for review.`,
+    `Attached are your estimate and landscaping service agreement for ${jobTitle}.`,
     `Total: ${total}`,
     "",
     "Scope summary:",
     scopeSummary,
     "",
-    `Review and approve your estimate: ${approvalUrl}`,
+    fixedPriceStatement,
     "",
-    "If the button or link does not work, copy and paste the URL above into your browser.",
+    "Please review, sign the agreement, and reply to this email with the signed documents.",
   ].join("\n");
 
   const html = `<!doctype html>
@@ -241,25 +236,29 @@ export function createEstimateApprovalEmail(
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Estimate ${escapeHtml(estimateNumber)} ready for approval</title>
   </head>
-  <body style="margin:0;padding:0;background:#f5f7fa;color:#1f2937;font-family:Arial,sans-serif;line-height:1.5;">
-    <main style="max-width:640px;margin:0 auto;padding:32px 20px;">
-      <section style="background:#ffffff;border:1px solid #e5e7eb;border-radius:12px;padding:32px;">
+  <body style="margin:0;padding:0;background:#e6e2db;color:#29231f;font-family:Arial,sans-serif;line-height:1.6;">
+    <main style="max-width:640px;margin:0 auto;padding:28px 16px;">
+      <section style="overflow:hidden;background:#ffffff;border:1px solid #d3cbc0;border-radius:4px;">
+        <header style="display:flex;align-items:center;gap:16px;padding:20px 24px;background:#29231f;border-bottom:4px solid #64743b;">
+          <div><div style="color:#f4eee5;font-size:18px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;">Solo Stone Services</div><div style="margin-top:4px;color:#b9afa2;font-size:12px;letter-spacing:.12em;text-transform:uppercase;">Estimate and service agreement</div></div>
+        </header>
+        <div style="padding:28px 24px;">
         <p style="margin:0 0 20px;">Hello ${escapeHtml(customerName)},</p>
-        <h1 style="margin:0 0 16px;font-size:24px;line-height:1.25;color:#111827;">Your estimate is ready for approval</h1>
-        <p style="margin:0 0 24px;">Estimate <strong>${escapeHtml(estimateNumber)}</strong> for <strong>${escapeHtml(jobTitle)}</strong></p>
-        <p style="margin:0 0 24px;font-size:20px;"><strong>Total: ${escapeHtml(total)}</strong></p>
-        <h2 style="margin:0 0 8px;font-size:16px;color:#111827;">Scope summary</h2>
+        <h1 style="margin:0 0 16px;font-size:24px;line-height:1.25;color:#29231f;">Your estimate is ready for approval</h1>
+        <p style="margin:0 0 24px;">Estimate <strong>${escapeHtml(estimateNumber)}</strong> for <strong>${escapeHtml(jobTitle)}</strong> is attached along with the service agreement.</p>
+        <div style="margin:0 0 24px;padding:16px;border:2px solid #64743b;background:#f4eee5;text-align:right;"><div style="color:#64743b;font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;">Fixed job price</div><strong style="display:block;margin-top:4px;color:#29231f;font-size:28px;">${escapeHtml(total)}</strong></div>
+        <h2 style="margin:0 0 8px;font-size:16px;color:#29231f;">Scope summary</h2>
         <p style="margin:0 0 28px;white-space:pre-wrap;">${escapeHtml(scopeSummary)}</p>
-        <p style="margin:0 0 28px;text-align:center;">
-          <a href="${escapeHtml(approvalUrl)}" style="display:inline-block;padding:14px 22px;background:#0f766e;color:#ffffff;text-decoration:none;font-weight:700;border-radius:6px;">Review &amp; approve estimate</a>
-        </p>
-        <p style="margin:0;color:#4b5563;font-size:13px;">If the button does not work, copy and paste this link into your browser:<br><a href="${escapeHtml(approvalUrl)}" style="color:#0f766e;word-break:break-all;">${escapeHtml(approvalUrl)}</a></p>
+        <div style="margin:0 0 28px;padding:14px 16px;border-left:4px solid #64743b;background:#f4eee5;color:#5d5148;font-size:13px;">${escapeHtml(fixedPriceStatement)}</div>
+        <p style="margin:0 0 28px;padding:14px 16px;border-left:4px solid #64743b;background:#f4eee5;color:#5d5148;font-size:13px;">Please review the attached documents, sign the service agreement, and reply to this email with the signed documents. No app or online account is required.</p>
+        </div>
+        <footer style="padding:14px 24px;border-top:1px solid #d3cbc0;background:#f4eee5;color:#786e66;font-size:11px;">Solo Stone Services · Fixed-price estimate approval</footer>
       </section>
     </main>
   </body>
 </html>`;
 
-  return { from: configuration.fromEmail, to, subject, text, html };
+  return { from: configuration.fromEmail, to, subject, text, html, attachments: input.attachments };
 }
 
 function isEmailAddress(value: string): boolean {
@@ -311,19 +310,6 @@ function formatCurrency(totalCents: number, currency: string): string {
     }).format(totalCents / 100);
   } catch {
     throw new TypeError("currency must be supported by Intl.NumberFormat.");
-  }
-}
-
-function resolveApprovalUrl(approvalUrl: string, publicAppUrl: string): string {
-  const rawUrl = requiredText(approvalUrl, "approvalUrl");
-  try {
-    const parsedUrl = new URL(rawUrl, publicAppUrl);
-    if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
-      throw new Error("Unsupported protocol");
-    }
-    return parsedUrl.toString();
-  } catch {
-    throw new TypeError("approvalUrl must be an absolute or PUBLIC_APP_URL-relative http(s) URL.");
   }
 }
 
