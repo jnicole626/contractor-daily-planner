@@ -27,11 +27,28 @@ router.post(
         emailAddress: [emailAddress],
         limit: 10,
       });
-      if (existingUsers.data.some((user) =>
+      const existingUser = existingUsers.data.find((user) =>
         user.emailAddresses.some(
           (email) => email.emailAddress.toLowerCase() === emailAddress,
-        ))) {
-        res.status(409).json({ error: "That email already has an account." });
+        ),
+      );
+      if (existingUser) {
+        const matchingEmail = existingUser.emailAddresses.find(
+          (email) => email.emailAddress.toLowerCase() === emailAddress,
+        );
+        if (matchingEmail?.verification?.status !== "verified") {
+          res.status(409).json({ error: "A sign-in account exists for this email, but the email must be verified before staff access can be enabled." });
+          return;
+        }
+        const currentRole = existingUser.publicMetadata.role;
+        if (currentRole === "owner" || currentRole === "staff") {
+          res.status(409).json({ error: "That email already has staff access." });
+          return;
+        }
+        await clerkClient.users.updateUserMetadata(existingUser.id, {
+          publicMetadata: { ...existingUser.publicMetadata, role: "staff" },
+        });
+        res.status(200).json({ invitationId: existingUser.id, status: "access_granted" });
         return;
       }
 
