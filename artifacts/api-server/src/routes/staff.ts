@@ -8,6 +8,26 @@ const invitationSchema = z.object({
   email: z.string().trim().email().max(254),
 });
 
+function getInvitationRedirectUrl(req: Request): string {
+  const configuredOrigin = process.env.PUBLIC_APP_URL?.trim();
+  if (configuredOrigin) {
+    return `${configuredOrigin.replace(/\/$/, "")}/sign-up`;
+  }
+
+  const forwardedProto = req.headers["x-forwarded-proto"];
+  const protocol = (Array.isArray(forwardedProto)
+    ? forwardedProto[0]
+    : forwardedProto?.split(",")[0]
+  )?.trim() || "https";
+  const forwardedHost = req.headers["x-forwarded-host"];
+  const host = (Array.isArray(forwardedHost)
+    ? forwardedHost[0]
+    : forwardedHost?.split(",")[0]
+  )?.trim() || req.get("host");
+
+  return host ? `${protocol}://${host}/sign-up` : "/sign-up";
+}
+
 router.use(requireStaffAccess);
 
 router.post(
@@ -79,7 +99,7 @@ router.post(
 
       const invitation = await clerkClient.invitations.createInvitation({
         emailAddress,
-        redirectUrl: "/sign-up",
+        redirectUrl: getInvitationRedirectUrl(req),
         publicMetadata: { role: "staff" },
         notify: true,
       });
