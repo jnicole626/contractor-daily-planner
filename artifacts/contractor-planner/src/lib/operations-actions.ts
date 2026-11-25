@@ -134,6 +134,13 @@ export function createDirectJob(input: DirectJobInput) {
   return request<{ job: { id: string; jobNumber: string; title: string } }>('/api/jobs', { method: 'POST', body: JSON.stringify(input) });
 }
 
+export function scheduleApprovedJob(jobId: string, serviceDate: string) {
+  return request<{ job: JobRecord }>(`/api/jobs/${encodeURIComponent(jobId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ serviceDate, status: 'scheduled' }),
+  });
+}
+
 export function getJobs(): Promise<{ jobs: JobListItem[] }> {
   return request('/api/jobs');
 }
