@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { Router, type IRouter, type Request, type Response } from "express";
+import { requireStaffAccess } from "../middlewares/staffAuth";
 import { z } from "zod/v4";
 import {
   changeOrders,
@@ -23,6 +24,7 @@ import {
 } from "@workspace/db";
 
 const router: IRouter = Router();
+router.use(requireStaffAccess);
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const imageContentTypes = ["image/jpeg", "image/png", "image/webp"] as const;
 const idSchema = z.string().uuid();
