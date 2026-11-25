@@ -1,6 +1,6 @@
-# Solo Stone private app setup
+# County Line Workdesk private app setup
 
-The app no longer has an in-app login. The Replit deployment's **Private** access setting is the access barrier for the owner dashboard and business API. Keep the deployment private and verify its audience before using the app with real customer or job records. Anyone Replit permits to open the app can view and change its business data.
+The owner dashboard uses Clerk authentication and staff-role authorization. Keep the Replit deployment private and configure Clerk before using the app with real customer or job records. Only Clerk users with `publicMetadata.role` set to `owner` or `staff` can access staff routes.
 
 ## Replit access
 
@@ -15,19 +15,25 @@ Add these values in the Replit app's **Tools → Secrets** panel. Do not commit 
 | Secret | Purpose |
 | --- | --- |
 | `DATABASE_URL` | PostgreSQL connection string used by Drizzle to reach the Field Command database. |
+| `CLERK_PUBLISHABLE_KEY` | Clerk publishable key used by the API. |
+| `CLERK_SECRET_KEY` | Clerk secret key used by the API for authentication and staff invitations. |
+| `VITE_CLERK_PUBLISHABLE_KEY` | Clerk publishable key exposed to the frontend build. |
+| `VITE_GOOGLE_CLIENT_ID` | Google OAuth client ID for browser-based Google Calendar access. |
 | `SMTP_HOST` | SMTP server host for estimate email delivery. |
 | `SMTP_PORT` | SMTP port, commonly 587 (STARTTLS) or 465 (TLS). |
 | `SMTP_USER` | SMTP account or provider-issued SMTP username. |
 | `SMTP_PASS` | SMTP password or provider-issued SMTP token; never use an ordinary Gmail password. |
 | `ESTIMATE_FROM_EMAIL` | Sender address verified with the chosen mail provider. |
 
-Optional settings are `APP_ORIGIN` (exact browser origin if proxy headers are unusual), `SMTP_SECURE`, `SMTP_REQUIRE_TLS`, and `BUSINESS_TIME_ZONE`. The timezone defaults to `America/Chicago`; set it to the actual service-area zone before dispatch is relied on.
+Optional settings are `VITE_CLERK_PROXY_URL`, `PUBLIC_APP_URL` (the exact published browser origin used in invitation links), `SMTP_SECURE`, `SMTP_REQUIRE_TLS`, and `BUSINESS_TIME_ZONE`. The timezone defaults to `America/Chicago`; set it to the actual service-area zone before dispatch is relied on.
 
-`SUPABASE_URL`, `SUPABASE_ANON_KEY` or `SUPABASE_PUBLISHABLE_KEY`, and `SESSION_SECRET` are no longer used for owner sign-in. You may remove those old secrets after pulling this version. Keep `DATABASE_URL` and SMTP settings; the app still needs them for records and estimate email.
+The Google Cloud project must have Google Calendar API enabled, and the OAuth client’s authorized JavaScript origins must include the Replit Preview and published app origins. The Google consent screen must allow the account used by staff, and the Calendar scope is requested in the browser when the user connects Google Calendar.
+
+Old Supabase sign-in secrets and `SESSION_SECRET` are no longer used for owner sign-in. You may remove those old secrets after pulling this version. Keep `DATABASE_URL` and SMTP settings; the app still needs them for records and estimate email.
 
 ## Database setup
 
-Use the Supabase PostgreSQL connection string as `DATABASE_URL`. Apply the Drizzle migrations from the repository root after reviewing the target database:
+Use the PostgreSQL connection string for the database used by the Replit deployment as `DATABASE_URL`. Apply the Drizzle migrations from the repository root after reviewing the target database:
 
 ```bash
 pnpm --filter @workspace/db exec drizzle-kit migrate
@@ -39,7 +45,7 @@ For a customer or estimate API error on the published app, check the API deploym
 
 ## Operations notes
 
-- Replit's **Private** access setting is required because owner-facing API routes no longer ask for an app password.
+- Replit's **Private** access setting and Clerk staff authorization both protect the owner-facing dashboard and API routes.
 - Customers do not have an app account. Estimate email delivery uses SMTP and attaches the estimate/service-agreement documents; email settings must be present to send.
 - If an emailed customer approval link must work for someone without Replit access, use a separately hosted customer-facing route rather than making this whole app public.
 - Dispatch applies team-member weekly availability and a 30-minute buffer before and after assigned jobs.
