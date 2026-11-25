@@ -22,7 +22,7 @@ const appearance = {
   options: {
     logoPlacement: 'inside' as const,
     logoLinkUrl: basePath || '/',
-    logoImageUrl: `${window.location.origin}${basePath}/logo.svg`,
+    logoImageUrl: `${window.location.origin}${basePath}/county-line-logo.webp`,
   },
   variables: {
     colorPrimary: '#64743b',
@@ -84,7 +84,7 @@ function Landing() {
   if (!isLoaded || (isSignedIn && !userLoaded)) return <div className="planner-app grid min-h-[100dvh] place-items-center text-[#786e66]" role="status">Opening the shared workbench…</div>;
   if (isSignedIn && userId && (user?.publicMetadata?.role === 'owner' || user?.publicMetadata?.role === 'staff')) return <ContractorPlanner key={userId} userName={user.fullName || user.primaryEmailAddress?.emailAddress || 'Staff member'} isOwner={user.publicMetadata.role === 'owner'} onSignOut={() => void clerk.signOut({ redirectUrl: basePath || '/' })} />;
   if (isSignedIn) return <main className="planner-app grid min-h-[100dvh] place-items-center px-5 py-12"><section className="workbook-page w-full max-w-xl rounded-md p-7 text-center md:p-12"><div className="label-caps text-[#a32e29]">Staff access required</div><h1 className="mt-2 font-display text-3xl font-bold text-[#29231f]">This account is not invited.</h1><p className="mt-4 text-sm leading-6 text-[#786e66]">The planner is available only to staff invited by the workspace owner. Sign out and use your staff invitation.</p><button type="button" onClick={() => void clerk.signOut({ redirectUrl: `${basePath}/sign-in` })} className="action-primary mt-6">Sign out</button></section></main>;
-  return <main className="planner-app flex min-h-[100dvh] items-center justify-center px-5 py-12"><section className="workbook-page w-full max-w-3xl rounded-md p-7 md:p-12"><div className="flex items-center gap-5"><img src={`${basePath}/solo-stone-services-logo.png`} alt="Solo Stone Services" className="h-24 w-24 object-contain" /><div><p className="label-caps text-[#64743b]">Solo Stone Services · working planner</p><h1 className="mt-2 font-display text-4xl font-bold tracking-[-0.05em] md:text-6xl">The workbench.</h1></div></div><p className="mt-7 max-w-xl text-lg leading-8 text-[#5d5148]">Estimates, customers, and field work—kept together for the people doing the work. This workspace is for invited staff.</p><Link data-testid="link-staff-sign-in" href="/sign-in" className="action-primary mt-8 w-full sm:w-auto">Staff sign in</Link><p className="mt-4 font-mono text-[10px] uppercase tracking-wider text-[#8a7e73]">Access is by invitation only · No customer accounts</p></section></main>;
+  return <main className="planner-app flex min-h-[100dvh] items-center justify-center px-5 py-12"><section className="workbook-page w-full max-w-3xl rounded-md p-7 md:p-12"><div className="flex flex-wrap items-center gap-5"><img src={`${basePath}/county-line-logo.webp`} alt="County Line Property and Equipment logo" className="h-auto w-48 max-w-full rounded-sm object-contain" /><h1 className="font-display text-4xl font-bold tracking-[-0.05em] md:text-6xl">The workbench.</h1></div><p className="mt-7 max-w-xl text-lg leading-8 text-[#5d5148]">Estimates, customers, and field work—kept together for the people doing the work. This workspace is for invited staff.</p><Link data-testid="link-staff-sign-in" href="/sign-in" className="action-primary mt-8 w-full sm:w-auto">Staff sign in</Link><p className="mt-4 font-mono text-[10px] uppercase tracking-wider text-[#8a7e73]">Access is by invitation only · No customer accounts</p></section></main>;
 }
 
 function SignInPage() {
@@ -108,7 +108,7 @@ function Routes() {
 
 function ClerkRoutes() {
   const [, setLocation] = useLocation();
-  return <ClerkProvider publishableKey={clerkPubKey} proxyUrl={clerkProxyUrl} appearance={appearance} signInUrl={`${basePath}/sign-in`} signUpUrl={`${basePath}/sign-up`} localization={{ signIn: { start: { title: 'Welcome to the workbench', subtitle: 'Sign in with your Solo Stone staff account.' } }, signUp: { start: { title: 'Accept your staff invitation', subtitle: 'Set up your access to the Solo Stone planner.' } } }} routerPush={(to) => setLocation(stripBase(to))} routerReplace={(to) => setLocation(stripBase(to), { replace: true })}>
+  return <ClerkProvider publishableKey={clerkPubKey} proxyUrl={clerkProxyUrl} appearance={appearance} signInUrl={`${basePath}/sign-in`} signUpUrl={`${basePath}/sign-up`} localization={{ signIn: { start: { title: 'Welcome to the workbench', subtitle: 'Sign in with your County Line staff account.' } }, signUp: { start: { title: 'Accept your staff invitation', subtitle: 'Set up your access to the County Line planner.' } } }} routerPush={(to) => setLocation(stripBase(to))} routerReplace={(to) => setLocation(stripBase(to), { replace: true })}>
     <QueryClientProvider client={queryClient}>
       <ClerkCacheBoundary />
       <Routes />

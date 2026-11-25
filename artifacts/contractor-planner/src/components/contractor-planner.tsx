@@ -63,7 +63,7 @@ import {
 import { createCustomer, createDirectJob, getCustomers, getJobs, type CustomerRecord, type JobListItem } from '@/lib/operations-actions';
 import { FinancialsPanel } from './financials-panel';
 
-type BidCategory = 'Handyman' | 'Lawn Care' | 'Landscape';
+type BidCategory = 'Handyman' | 'Lawn Care' | 'Landscape' | 'Hauling' | 'Cleaning' | 'Packages' | 'Add-ons';
 type BidStatus = EstimateVersionStatus;
 type JobProgress = 'not_started' | 'scheduled' | 'in_progress' | 'complete';
 type PanelId = 'bid' | 'timesheets' | 'morning' | 'site' | 'materials' | 'financials' | 'compliance' | 'clients';
@@ -93,7 +93,8 @@ type BidDraft = {
   contact: string;
   siteType: string;
   startDate: string;
-  crew: string;
+  crewTechs: number;
+  crewDays: number;
   scope: string;
   siteNotes: string;
   clientNotes: string;
@@ -134,6 +135,21 @@ type TimesheetEntry = {
 // Benchmarks reviewed 2026-10-21: Housecall Pro handyman pricing guide,
 // LawnStarter 2026 lawn-care cost guide, and Angi's Johnson City, TX service listings.
 const LOCAL_PRICING_NOTE = 'Johnson City, TX starting averages · flat prices are for the completed visit or job, not an hourly wage. Adjust for access, travel, materials, disposal, and job complexity.';
+
+const COMBINED_PACKAGES = [
+  { size: 'Small single-wide', light: 650, moderate: 950, heavy: 1400 },
+  { size: 'Large single-wide', light: 850, moderate: 1250, heavy: 1800 },
+  { size: 'Small 2-bedroom', light: 950, moderate: 1400, heavy: 1900 },
+  { size: 'Average 2-bedroom', light: 1200, moderate: 1700, heavy: 2300 },
+  { size: 'Small 3-bedroom', light: 1400, moderate: 1950, heavy: 2700 },
+  { size: 'Average 3-bedroom', light: 1650, moderate: 2300, heavy: 3200 },
+  { size: 'Larger 3-bedroom', light: 1950, moderate: 2700, heavy: 3600 },
+  { size: 'Average 4-bedroom', light: 2200, moderate: 3000, heavy: 4000 },
+].flatMap(({ size, light, moderate, heavy }) => [
+  { service: `${size} · Light combined package`, unit: 'property', rate: light },
+  { service: `${size} · Moderate combined package`, unit: 'property', rate: moderate },
+  { service: `${size} · Heavy combined package (starting at)`, unit: 'property', rate: heavy },
+]);
 
 const LIBRARY: Record<BidCategory, { service: string; unit: string; rate: number }[]> = {
   Handyman: [
@@ -176,6 +192,32 @@ const LIBRARY: Record<BidCategory, { service: string; unit: string; rate: number
     { service: 'Tree or large shrub installation', unit: 'tree', rate: 285 },
     { service: 'Low-voltage landscape lighting', unit: 'fixture', rate: 165 },
   ],
+  Hauling: [
+    { service: 'Pickup load', unit: 'load', rate: 150 },
+    { service: 'Quarter trailer load', unit: 'load', rate: 300 },
+    { service: 'Half trailer load', unit: 'load', rate: 450 },
+    { service: 'Three-quarter trailer load', unit: 'load', rate: 600 },
+    { service: 'Full or additional full trailer load', unit: 'load', rate: 800 },
+  ],
+  Cleaning: [
+    { service: 'Small single-wide trailer · cleaning only', unit: 'property', rate: 275 },
+    { service: 'Large single-wide trailer · cleaning only', unit: 'property', rate: 375 },
+    { service: '2-bedroom home · cleaning only', unit: 'property', rate: 450 },
+    { service: '3-bedroom home · cleaning only', unit: 'property', rate: 650 },
+    { service: '4-bedroom home · cleaning only', unit: 'property', rate: 850 },
+  ],
+  Packages: COMBINED_PACKAGES,
+  'Add-ons': [
+    { service: 'Garage or shed cleanout', unit: 'quoted item', rate: 0 },
+    { service: 'Appliance interior cleaning', unit: 'per appliance', rate: 0 },
+    { service: 'Cabinet interior cleaning', unit: 'quoted item', rate: 0 },
+    { service: 'Interior window cleaning', unit: 'quoted item', rate: 0 },
+    { service: 'Heavy grease removal', unit: 'quoted item', rate: 0 },
+    { service: 'Excessive pet hair', unit: 'quoted item', rate: 0 },
+    { service: 'Extra disposal / dump fees', unit: 'actual cost + handling', rate: 0 },
+    { service: 'Extended travel', unit: 'quoted item', rate: 0 },
+    { service: 'Other / custom add-on service', unit: 'quoted item', rate: 0 },
+  ],
 };
 
 const TABS: { id: PanelId; label: string; icon: typeof Calculator }[] = [
@@ -198,7 +240,8 @@ const createBlankDraft = (overhead = 18): BidDraft => ({
   contact: '',
   siteType: 'Single-family home',
   startDate: '',
-  crew: '1 owner · 1 day',
+  crewTechs: 1,
+  crewDays: 1,
   scope: '',
   siteNotes: '',
   clientNotes: '',
@@ -211,10 +254,10 @@ const createBlankDraft = (overhead = 18): BidDraft => ({
 });
 
 const INITIAL_SETTINGS: PlannerSettings = {
-  companyName: 'Solo Stone Services',
+  companyName: 'County Line Property and Equipment',
   estimatorName: 'Office desk',
   defaultOverhead: 18,
-  logoDataUrl: '/solo-stone-services-logo.png',
+  logoDataUrl: '/county-line-logo.webp',
 };
 
 const SETTINGS_STORAGE_KEY = 'contractor-planner-settings';
@@ -237,12 +280,13 @@ function readStorage<T>(key: string, fallback: T): T {
 function readPlannerSettings(): PlannerSettings {
   const stored = readStorage<Partial<PlannerSettings> | null>(SETTINGS_STORAGE_KEY, null);
   if (!stored) return INITIAL_SETTINGS;
-  const migratingDefaultBrand = !stored.companyName || stored.companyName === 'Northline Field Co.' || stored.companyName === 'Hearth & Hammer Home Services';
+  const migratingDefaultBrand = !stored.companyName || ['Solo Stone Services', 'Northline Field Co.', 'Hearth & Hammer Home Services'].includes(stored.companyName);
+  const migratingDefaultLogo = stored.logoDataUrl === '/solo-stone-services-logo.png';
   return {
     ...INITIAL_SETTINGS,
     ...stored,
     companyName: migratingDefaultBrand ? INITIAL_SETTINGS.companyName : (stored.companyName ?? INITIAL_SETTINGS.companyName),
-    logoDataUrl: migratingDefaultBrand && !stored.logoDataUrl ? INITIAL_SETTINGS.logoDataUrl : (stored.logoDataUrl ?? INITIAL_SETTINGS.logoDataUrl),
+    logoDataUrl: migratingDefaultLogo || (migratingDefaultBrand && !stored.logoDataUrl) ? INITIAL_SETTINGS.logoDataUrl : (stored.logoDataUrl ?? INITIAL_SETTINGS.logoDataUrl),
   };
 }
 
@@ -251,6 +295,10 @@ const SERVICE_TYPE_BY_CATEGORY: Record<BidCategory, FixedPriceEstimatePayload['s
   Handyman: 'handyman',
   'Lawn Care': 'lawn_care',
   Landscape: 'landscaping',
+  Hauling: 'construction',
+  Cleaning: 'construction',
+  Packages: 'construction',
+  'Add-ons': 'construction',
 };
 
 const CATEGORY_BY_SERVICE_TYPE: Record<FixedPriceEstimatePayload['serviceType'], BidCategory> = {
@@ -261,20 +309,23 @@ const CATEGORY_BY_SERVICE_TYPE: Record<FixedPriceEstimatePayload['serviceType'],
 };
 
 function estimateServiceType(lines: BidLine[]): FixedPriceEstimatePayload['serviceType'] {
-  const counts = lines.reduce<Record<BidCategory, number>>((total, line) => {
-    if (line.qty > 0 && line.rate > 0) total[line.category] += 1;
-    return total;
-  }, { Handyman: 0, 'Lawn Care': 0, Landscape: 0 });
+  const counts = Object.fromEntries(
+    (Object.keys(LIBRARY) as BidCategory[]).map((category) => [category, 0]),
+  ) as Record<BidCategory, number>;
+  for (const line of lines) {
+    if (line.qty > 0 && line.rate > 0) counts[line.category] += 1;
+  }
   const category = (Object.keys(counts) as BidCategory[]).reduce((winner, category) =>
     counts[category] > counts[winner] ? category : winner, 'Handyman');
   return SERVICE_TYPE_BY_CATEGORY[category];
 }
 
 function categoryFromDescription(description: string, fallback: BidCategory) {
-  const match = description.match(/^\[(Handyman|Lawn Care|Landscape)\]\s*/);
+  const match = description.match(/^\[([^\]]+)\]\s*/);
+  const matchedCategory = match?.[1];
   return {
-    category: (match?.[1] as BidCategory | undefined) ?? fallback,
-    service: description.replace(/^\[(Handyman|Lawn Care|Landscape)\]\s*/, ''),
+    category: matchedCategory && Object.prototype.hasOwnProperty.call(LIBRARY, matchedCategory) ? matchedCategory as BidCategory : fallback,
+    service: description.replace(/^\[[^\]]+\]\s*/, ''),
   };
 }
 
@@ -291,7 +342,12 @@ function buildEstimatePayload(draft: BidDraft, requireEmail = false): FixedPrice
   if (!jobTitle) throw new Error('Add a job or estimate name before saving this estimate.');
   if (!scopeSummary) throw new Error('Add a non-empty scope of work before saving this estimate.');
 
-  const pricedLines = draft.lines.filter((line) => line.qty > 0 && Math.round(line.rate * 100) > 0 && line.unit.trim() && line.service.trim());
+  const selectedLines = draft.lines.filter((line) => line.qty > 0 && line.unit.trim() && line.service.trim());
+  const unpricedLines = selectedLines.filter((line) => Math.round(line.rate * 100) <= 0);
+  if (unpricedLines.length) {
+    throw new Error(`Enter a quoted price for ${unpricedLines.map((line) => line.service).join(', ')} before saving this estimate.`);
+  }
+  const pricedLines = selectedLines.filter((line) => Math.round(line.rate * 100) > 0);
   if (!pricedLines.length) throw new Error('Add at least one line with a positive quantity and price before saving this estimate.');
   const lineItems: FixedPriceEstimatePayload['lineItems'] = pricedLines.map((line) => ({
     id: line.id,
@@ -373,7 +429,8 @@ function savedEstimateToDraft(saved: SavedEstimate, updatedAt = new Date().toISO
     contact: '',
     siteType: 'Single-family home',
     startDate: '',
-    crew: '1 owner · 1 day',
+    crewTechs: 1,
+    crewDays: 1,
     scope: saved.draft.scopeSummary,
     siteNotes: saved.draft.accessNotes || saved.draft.assumptions || '',
     clientNotes: saved.draft.exclusions || '',
@@ -925,6 +982,12 @@ function BidBuilder({
       updatedAt: new Date().toISOString(),
       lines: current.lines.map((line) => line.id === id ? { ...line, [key]: Math.max(0, Number.isFinite(value) ? value : 0) } : line),
     }));
+  const renameService = (id: string, service: string) =>
+    setDraft((current) => current.status === 'accepted' ? current : ({
+      ...current,
+      updatedAt: new Date().toISOString(),
+      lines: current.lines.map((line) => line.id === id ? { ...line, service } : line),
+    }));
   const removeLine = (id: string) =>
     setDraft((current) => current.status === 'accepted' ? current : ({ ...current, updatedAt: new Date().toISOString(), lines: current.lines.filter((line) => line.id !== id) }));
 
@@ -957,12 +1020,27 @@ function BidBuilder({
           <TextField label="Access / site conditions" value={draft.siteNotes} onChange={(value) => update('siteNotes', value)} placeholder="Gate code, pets, slope, irrigation, parking, disposal…" />
         </div>
         <div className="mt-3 rounded-sm border border-[#d3cbc0] bg-[#e9e3d9]/70 p-3">
-          <SelectField label="Crew plan" value={draft.crew} onChange={(value) => update('crew', value)} options={['1 tech · 1 day', '2 techs · 1 day', '2 techs · 2 days', 'Landscape crew · 3 days', 'Helper / vendor allowance']} />
-          <p className="mt-2 flex items-center gap-2 font-mono text-[10px] uppercase tracking-wide text-[#8a7e73]"><Users size={13} /> Adjust quantities after the site walk.</p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block">
+              <span className="label-caps">Technicians</span>
+              <input data-testid="input-crew-technicians" aria-label="Number of technicians" type="number" min="1" step="1" value={draft.crewTechs} onChange={(event) => update('crewTechs', Math.max(1, Number(event.target.value) || 1))} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" />
+            </label>
+            <label className="block">
+              <span className="label-caps">Days</span>
+              <input data-testid="input-crew-days" aria-label="Number of work days" type="number" min="0.5" step="0.5" value={draft.crewDays} onChange={(event) => update('crewDays', Math.max(0.5, Number(event.target.value) || 0.5))} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" />
+            </label>
+          </div>
+          <p className="mt-2 flex items-center gap-2 font-mono text-[10px] uppercase tracking-wide text-[#8a7e73]"><Users size={13} /> Adjust either count after the site walk.</p>
         </div>
 
         <SectionRule title="Service Library" icon={Wrench} />
-        <div className="mb-3 rounded-sm border border-[#c9d8b4] bg-[#eef4e5] px-3 py-2 text-xs leading-relaxed text-[#48552d]"><strong>Johnson City area pricing.</strong> {LOCAL_PRICING_NOTE}</div>
+        <div className="mb-3 rounded-sm border border-[#c9d8b4] bg-[#eef4e5] px-3 py-2 text-xs leading-relaxed text-[#48552d]">
+          {['Handyman', 'Lawn Care', 'Landscape'].includes(selectedCategory)
+            ? <><strong>Johnson City area pricing.</strong> {LOCAL_PRICING_NOTE}</>
+            : selectedCategory === 'Add-ons'
+              ? <><strong>Quote separately.</strong> Enter a final price for each selected add-on before saving.</>
+              : <><strong>Rates from your estimate form.</strong> Adjust the line price for the property and job conditions.</>}
+        </div>
         <div className="mb-3 flex flex-wrap gap-2">
           {(Object.keys(LIBRARY) as BidCategory[]).map((category) => (
             <button
@@ -972,12 +1050,12 @@ function BidBuilder({
               onClick={() => setSelectedCategory(category)}
               className={`rounded-full border px-3 py-1.5 text-xs font-bold uppercase tracking-wider transition-colors ${selectedCategory === category ? 'border-[#64743b] bg-[#64743b] text-white' : 'border-[#c9c0b5] bg-white/60 text-[#786e66] hover:border-[#64743b] hover:text-[#64743b]'}`}
             >
-              {category === 'Handyman' ? <Paintbrush size={13} className="mr-1 inline" /> : category === 'Lawn Care' ? <Leaf size={13} className="mr-1 inline" /> : <Trees size={13} className="mr-1 inline" />}
+              {category === 'Handyman' ? <Paintbrush size={13} className="mr-1 inline" /> : category === 'Lawn Care' ? <Leaf size={13} className="mr-1 inline" /> : category === 'Landscape' ? <Trees size={13} className="mr-1 inline" /> : <Wrench size={13} className="mr-1 inline" />}
               {category}
             </button>
           ))}
         </div>
-        <div className="grid gap-2 sm:grid-cols-2">
+        <div className="grid max-h-72 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
           {LIBRARY[selectedCategory].map((service) => (
             <button
               data-testid={`button-add-service-${service.service.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
@@ -988,7 +1066,7 @@ function BidBuilder({
             >
               <span className="pr-2 text-xs font-bold leading-tight text-[#41372f]">
                 {service.service}
-                <span className="mt-0.5 block font-mono text-[10px] font-normal text-[#a39990]">{money(service.rate)} flat / {service.unit}</span>
+                <span className="mt-0.5 block font-mono text-[10px] font-normal text-[#a39990]">{service.rate > 0 ? `${money(service.rate)} flat / ${service.unit}` : `Quoted separately / ${service.unit}`}</span>
               </span>
               <Plus size={15} className="shrink-0 text-[#a39990] group-hover:text-[#64743b]" />
             </button>
@@ -1003,7 +1081,7 @@ function BidBuilder({
             {draft.lines.map((line) => (
               <div data-testid={`row-bid-line-${line.id}`} key={line.id} className="grid grid-cols-[minmax(0,1fr)_58px_88px_26px] items-center gap-2 rounded-sm border border-[#ddd5ca] bg-white/65 p-2">
                 <div className="min-w-0">
-                  <div className="truncate text-xs font-bold text-[#332b25]">{line.service}</div>
+                  {line.category === 'Add-ons' ? <input data-testid={`input-service-name-${line.id}`} aria-label="Add-on service description" type="text" value={line.service} onChange={(event) => renameService(line.id, event.target.value)} className="planner-input w-full rounded-sm px-1.5 py-1 text-xs font-bold" /> : <div className="truncate text-xs font-bold text-[#332b25]">{line.service}</div>}
                   <div className="font-mono text-[10px] uppercase text-[#a39990]">{line.category} · flat price / {line.unit}</div>
                 </div>
                 <input data-testid={`input-quantity-${line.id}`} aria-label={`Quantity for ${line.service}`} type="number" min="0" step="0.25" value={line.qty} onChange={(event) => patchLine(line.id, 'qty', Number(event.target.value))} className="planner-input w-full rounded-sm px-1.5 py-1.5 text-right font-mono text-xs" />
@@ -1336,7 +1414,7 @@ export function ContractorPlanner({ userName, isOwner, onSignOut }: { userName: 
 
   return (
     <div className="planner-app min-h-[100dvh] text-[#29231f]">
-      <header className="sticky top-0 z-40 border-b-4 border-[#64743b] bg-[#29231f] text-[#f4eee5] shadow-xl"><div className="mx-auto max-w-[1600px] px-3 sm:px-4 md:px-8"><div className="flex items-center justify-between gap-3 py-3.5"><div className="flex min-w-0 items-center gap-3"><div className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-sm bg-[#171914] p-1">{settings.logoDataUrl ? <img src={settings.logoDataUrl} alt="" className="size-full object-contain" /> : <HardHat size={23} />}</div><div className="min-w-0"><div className="max-w-[190px] truncate font-display text-[13px] font-bold uppercase tracking-[0.04em] leading-none sm:max-w-none sm:text-base sm:tracking-[0.1em] md:text-xl md:tracking-[0.12em]">{settings.companyName}</div><div className="mt-1 hidden items-center gap-2 font-mono text-[9px] uppercase tracking-wider text-[#b9afa2] sm:flex"><span>Landscaping · Stonework · Property Maintenance</span></div></div></div><div className="flex min-w-0 items-center gap-1.5 md:gap-2.5"><span data-testid="status-api-reachability" role="status" className="hidden items-center gap-1.5 rounded-sm border border-white/10 px-2 py-1 font-mono text-[9px] uppercase tracking-wide text-[#d9d0c6] sm:flex"><span className={`size-1.5 rounded-full ${health.isError ? 'bg-[#d9786d]' : health.isSuccess ? 'bg-[#a9c47a]' : 'bg-[#d6b468]'}`} />{health.isError ? 'API offline' : health.isSuccess ? 'API connected' : 'Checking API'}</span><div className="hidden max-w-32 truncate text-right sm:block"><div data-testid="text-staff-identity" className="text-xs font-bold">{userName}</div><div className="font-mono text-[9px] text-[#b9afa2]">{isOwner ? 'OWNER' : 'STAFF'} · SOLO STONE</div></div><span data-testid="text-staff-identity-mobile" className="max-w-[76px] truncate text-right text-[10px] font-semibold sm:hidden">{userName}</span><button data-testid="button-sign-out" type="button" onClick={onSignOut} className="icon-button-dark" aria-label="Sign out" title="Sign out"><LogOut size={16} /></button><button data-testid="button-print-page" type="button" onClick={() => printDocument('page')} className="icon-button-dark" aria-label="Print current page" title="Print current page"><Printer size={17} /></button><button data-testid="button-settings" type="button" onClick={() => setSettingsOpen((open) => !open)} className="icon-button-dark" aria-label="Open settings"><Settings2 size={18} /></button><button data-testid="button-mobile-menu" type="button" onClick={() => setMobileNav((open) => !open)} className="icon-button-dark md:hidden" aria-label="Toggle navigation">{mobileNav ? <PanelLeftClose size={20} /> : <Menu size={20} />}</button></div></div><nav className={`${mobileNav ? 'flex' : 'hidden'} planner-scrollbar -mx-1 min-w-0 gap-1 overflow-x-auto pb-0 md:flex`}>{TABS.map((tab) => { const Icon = tab.icon; return <button data-testid={`button-tab-${tab.id}`} type="button" key={tab.id} onClick={() => { setActivePanel(tab.id); setMobileNav(false); }} className={`flex shrink-0 items-center gap-1.5 rounded-t-md border-x-2 border-t-2 px-2.5 py-2.5 text-[11px] font-bold tracking-wide transition-colors sm:gap-2 sm:px-3 sm:text-xs lg:px-3.5 ${activePanel === tab.id ? 'border-[#29231f] bg-[#f4eee5] text-[#29231f]' : 'border-transparent bg-[#39322c] text-[#b9afa2] hover:bg-[#494037] hover:text-[#f4eee5]'}`}><Icon size={15} className={activePanel === tab.id ? 'text-[#64743b]' : ''} />{tab.label}</button>; })}</nav></div></header>
+      <header className="sticky top-0 z-40 border-b-4 border-[#64743b] bg-[#29231f] text-[#f4eee5] shadow-xl"><div className="mx-auto max-w-[1600px] px-3 sm:px-4 md:px-8"><div className="flex items-center justify-between gap-3 py-3.5"><div className="flex min-w-0 items-center gap-3"><div className="flex h-12 w-20 shrink-0 items-center justify-center overflow-hidden rounded-sm bg-white p-0.5">{settings.logoDataUrl ? <img src={settings.logoDataUrl} alt={`${settings.companyName} logo`} className="size-full object-contain" /> : <HardHat size={23} />}</div><div className="min-w-0"><div className="max-w-[190px] truncate font-display text-[13px] font-bold uppercase tracking-[0.04em] leading-none sm:max-w-none sm:text-base sm:tracking-[0.1em] md:text-xl md:tracking-[0.12em]">{settings.companyName}</div></div></div><div className="flex min-w-0 items-center gap-1.5 md:gap-2.5"><span data-testid="status-api-reachability" role="status" className="hidden items-center gap-1.5 rounded-sm border border-white/10 px-2 py-1 font-mono text-[9px] uppercase tracking-wide text-[#d9d0c6] sm:flex"><span className={`size-1.5 rounded-full ${health.isError ? 'bg-[#d9786d]' : health.isSuccess ? 'bg-[#a9c47a]' : 'bg-[#d6b468]'}`} />{health.isError ? 'API offline' : health.isSuccess ? 'API connected' : 'Checking API'}</span><div className="hidden max-w-32 truncate text-right sm:block"><div data-testid="text-staff-identity" className="text-xs font-bold">{userName}</div><div className="font-mono text-[9px] text-[#b9afa2]">{isOwner ? 'OWNER' : 'STAFF'} · {settings.companyName.split(' ')[0].toUpperCase()}</div></div><span data-testid="text-staff-identity-mobile" className="max-w-[76px] truncate text-right text-[10px] font-semibold sm:hidden">{userName}</span><button data-testid="button-sign-out" type="button" onClick={onSignOut} className="icon-button-dark" aria-label="Sign out" title="Sign out"><LogOut size={16} /></button><button data-testid="button-print-page" type="button" onClick={() => printDocument('page')} className="icon-button-dark" aria-label="Print current page" title="Print current page"><Printer size={17} /></button><button data-testid="button-settings" type="button" onClick={() => setSettingsOpen((open) => !open)} className="icon-button-dark" aria-label="Open settings"><Settings2 size={18} /></button><button data-testid="button-mobile-menu" type="button" onClick={() => setMobileNav((open) => !open)} className="icon-button-dark md:hidden" aria-label="Toggle navigation">{mobileNav ? <PanelLeftClose size={20} /> : <Menu size={20} />}</button></div></div><nav className={`${mobileNav ? 'flex' : 'hidden'} planner-scrollbar -mx-1 min-w-0 gap-1 overflow-x-auto pb-0 md:flex`}>{TABS.map((tab) => { const Icon = tab.icon; return <button data-testid={`button-tab-${tab.id}`} type="button" key={tab.id} onClick={() => { setActivePanel(tab.id); setMobileNav(false); }} className={`flex shrink-0 items-center gap-1.5 rounded-t-md border-x-2 border-t-2 px-2.5 py-2.5 text-[11px] font-bold tracking-wide transition-colors sm:gap-2 sm:px-3 sm:text-xs lg:px-3.5 ${activePanel === tab.id ? 'border-[#29231f] bg-[#f4eee5] text-[#29231f]' : 'border-transparent bg-[#39322c] text-[#b9afa2] hover:bg-[#494037] hover:text-[#f4eee5]'}`}><Icon size={15} className={activePanel === tab.id ? 'text-[#64743b]' : ''} />{tab.label}</button>; })}</nav></div></header>
 
       {estimateError && <div data-testid="status-estimate-server-error" role="alert" className="mx-auto mt-3 w-[min(1544px,calc(100%-1.5rem))] rounded-sm border border-[#e4c98b] bg-[#fff8e7] px-4 py-3 text-sm text-[#6f4d0b]"><strong>Estimate sync needs attention.</strong> {estimateError} Saved estimates will be available once the app server can reach Field Command.</div>}
       {activePanel === 'bid' ? <main className="print-estimate mx-auto flex w-full max-w-[1600px] justify-center p-3 pb-16 md:p-7 md:pb-20"><div className="grid w-full grid-cols-1 items-start gap-2 rounded-xl bg-[#29231f] p-2 shadow-2xl ring-1 ring-[#1f1b18] md:p-3 xl:grid-cols-2 xl:gap-3"><BidBuilder draft={draft} setDraft={setDraft} selectedCategory={selectedCategory} setSelectedCategory={setSelectedCategory} /><EstimateSummary draft={draft} settings={settings} setDraft={setDraft} onSave={() => void saveDraft()} onEmail={() => void emailEstimate()} onPrintEstimate={() => printDocument('estimate')} onDownloadEstimate={() => void downloadEstimate()} onDownloadAgreement={() => void downloadAgreement()} onOpenDrafts={() => setDraftDrawer(true)} isSaving={isSavingEstimate} isSending={isSendingEstimate} /></div></main> : activePanel === 'timesheets' ? <TimesheetsPanel entries={timesheets} setEntries={setTimesheets} jobs={jobs} companyName={settings.companyName} logoSrc={settings.logoDataUrl} onPrint={() => printDocument('timesheets')} onDownload={downloadTimesheets} /> : <OperationsPanel panel={activePanel} companyName={settings.companyName} logoSrc={settings.logoDataUrl} />}
