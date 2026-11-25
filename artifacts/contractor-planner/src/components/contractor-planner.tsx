@@ -56,11 +56,10 @@ import {
   type SavedEstimate,
   type EstimateVersionStatus,
 } from '@/lib/estimate-actions';
-import { createCustomer, createDirectJob, getCustomers, type CustomerRecord } from '@/lib/operations-actions';
+import { createCustomer, getCustomers, type CustomerRecord } from '@/lib/operations-actions';
 import { FinancialsPanel } from './financials-panel';
 import { JobSchedulePanel } from './job-schedule-panel';
 import { StaffInvitationSettings } from './staff-invitation-settings';
-import { addCountyLineJobToGoogleCalendar, useGoogleCalendar } from '@/lib/google-calendar';
 
 type BidCategory = 'Handyman' | 'Lawn Care' | 'Landscape';
 type BidStatus = EstimateVersionStatus;
@@ -748,10 +747,14 @@ function ClientsPanel() {
   const [message, setMessage] = useState('');
   const [addingCustomer, setAddingCustomer] = useState(false);
   const [customer, setCustomer] = useState({ name: '', email: '', phone: '', address: '', city: 'Johnson City', region: 'TX', zip: '', accessNotes: '' });
-  const [job, setJob] = useState({ title: '', type: 'handyman' as 'handyman' | 'lawn_care' | 'landscaping' | 'construction', date: '', start: '08:00', end: '12:00', price: '', notes: '' });
-  const google = useGoogleCalendar();
-  useEffect(() => { void getCustomers().then((result) => { setCustomers((current) => [...result.customers, ...current.filter((item) => !result.customers.some((saved) => saved.id === item.id))]); setSelectedCustomerId((current) => current || result.customers[0]?.id || ''); }).catch((error) => setMessage(error instanceof Error ? error.message : 'Could not load customers.')); }, []);
-  const selected = customers.find((item) => item.id === selectedCustomerId);
+
+  useEffect(() => {
+    void getCustomers().then((result) => {
+      setCustomers(result.customers);
+      setSelectedCustomerId((current) => current || result.customers[0]?.id || '');
+    }).catch((error) => setMessage(error instanceof Error ? error.message : 'Could not load customers.'));
+  }, []);
+
   const addCustomer = async (event: React.FormEvent) => {
     event.preventDefault();
     if (addingCustomer) return;
@@ -759,22 +762,25 @@ function ClientsPanel() {
     setMessage('');
     try {
       const result = await createCustomer({
-        name: customer.name, email: customer.email, phone: customer.phone,
+        name: customer.name,
+        email: customer.email,
+        phone: customer.phone,
         property: { addressLine1: customer.address, addressLine2: '', city: customer.city, region: customer.region, postalCode: customer.zip, accessNotes: customer.accessNotes },
       });
       setCustomers((current) => [...current, result.customer]);
       setSelectedCustomerId(result.customer.id);
       setCustomer({ name: '', email: '', phone: '', address: '', city: 'Johnson City', region: 'TX', zip: '', accessNotes: '' });
-      setMessage(`${result.customer.name} added. You can schedule work below.`);
+      setMessage(`${result.customer.name} was added to your client records.`);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not add customer.');
     } finally {
       setAddingCustomer(false);
     }
   };
-  const scheduleJob = async (event: React.FormEvent) => { event.preventDefault(); const property = selected?.properties[0]; if (!selected || !property) { setMessage('Select a customer with a service address first.'); return; } try { const start = businessLocalToIso(job.date, job.start); const end = businessLocalToIso(job.date, job.end); const result = await createDirectJob({ customerId: selected.id, propertyId: property.id, serviceType: job.type, title: job.title, description: job.notes, fixedPriceCents: job.price ? Math.round(Number(job.price) * 100) : null, serviceDate: job.date, scheduledStart: start, scheduledEnd: end, assignedCrew: 'Husband / field', dispatchNotes: '', internalNotes: '', status: 'scheduled' }); if (google.accessToken) { await addCountyLineJobToGoogleCalendar(google.accessToken, { title: result.job.title, start, end, location: property.addressLine1, description: `${selected.name} · ${result.job.jobNumber}` }); setMessage(`${result.job.jobNumber} scheduled for ${selected.name} and added to Google Calendar.`); } else { setMessage(`${result.job.jobNumber} scheduled for ${selected.name}. Connect Google Calendar in Appointments to sync future jobs.`); } setJob((current) => ({ ...current, title: '', price: '', notes: '' })); } catch (error) { setMessage(error instanceof Error ? error.message : 'Could not schedule job.'); } };
+
   const field = (label: string, value: string, onChange: (value: string) => void, type = 'text', required = false) => <label className="block"><span className="label-caps">{label}</span><input required={required} type={type} value={value} onChange={(event) => onChange(event.target.value)} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" /></label>;
-  return <main className="mx-auto max-w-[1600px] p-3 pb-16 md:p-7 md:pb-20"><div className="mb-5"><div className="label-caps text-[#64743b]">Customer care · direct entry</div><h1 className="mt-2 font-display text-4xl font-bold tracking-[-0.05em] text-[#29231f] md:text-6xl">Clients & jobs</h1><p className="mt-3 text-base text-[#786e66]">Add an existing customer and schedule work without creating an estimate.</p></div>{message && <div role="status" className="mb-5 rounded-sm border border-[#c9c0b5] bg-[#f7f2ea] px-4 py-3 text-sm text-[#5d5148]">{message}</div>}<div className="grid items-start gap-5 xl:grid-cols-2"><form onSubmit={addCustomer} className="workbook-page rounded-md p-5 md:p-7"><div className="label-caps text-[#64743b]">New customer</div><h2 className="mt-1 font-display text-2xl font-bold">Add client and address</h2><div className="mt-5 grid gap-3 sm:grid-cols-2">{field('Name', customer.name, (value) => setCustomer((current) => ({ ...current, name: value })), 'text', true)}{field('Email', customer.email, (value) => setCustomer((current) => ({ ...current, email: value })), 'email')}{field('Phone', customer.phone, (value) => setCustomer((current) => ({ ...current, phone: value })))}{field('Service address', customer.address, (value) => setCustomer((current) => ({ ...current, address: value })), 'text', true)}{field('City', customer.city, (value) => setCustomer((current) => ({ ...current, city: value })))}{field('State', customer.region, (value) => setCustomer((current) => ({ ...current, region: value })))}{field('ZIP', customer.zip, (value) => setCustomer((current) => ({ ...current, zip: value })))}</div><button type="submit" disabled={addingCustomer} className="action-primary mt-5">{addingCustomer ? 'Adding customer…' : 'Add customer'}</button></form><form onSubmit={scheduleJob} className="workbook-page rounded-md p-5 md:p-7"><div className="label-caps text-[#64743b]">Direct scheduling</div><h2 className="mt-1 font-display text-2xl font-bold">Schedule a job</h2><label className="mt-5 block"><span className="label-caps">Customer</span><select required value={selectedCustomerId} onChange={(event) => setSelectedCustomerId(event.target.value)} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm"><option value="">Select existing customer</option>{customers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><div className="mt-3 grid gap-3 sm:grid-cols-2">{field('Job title', job.title, (value) => setJob((current) => ({ ...current, title: value })), 'text', true)}{field('Date', job.date, (value) => setJob((current) => ({ ...current, date: value })), 'date', true)}{field('Start time', job.start, (value) => setJob((current) => ({ ...current, start: value })), 'time', true)}{field('End time', job.end, (value) => setJob((current) => ({ ...current, end: value })), 'time', true)}</div><label className="mt-3 block"><span className="label-caps">Service type</span><select value={job.type} onChange={(event) => setJob((current) => ({ ...current, type: event.target.value as typeof current.type }))} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm"><option value="handyman">Handyman</option><option value="lawn_care">Lawn care</option><option value="landscaping">Landscaping</option><option value="construction">Contract labor</option></select></label>{field('Flat price (optional)', job.price, (value) => setJob((current) => ({ ...current, price: value })), 'number')}<button type="submit" className="action-primary mt-5" disabled={!selected}>Schedule job</button>{selected && <p className="mt-3 text-xs text-[#786e66]">Address: {selected.properties[0]?.addressLine1 || 'No address on file'}</p>}</form></div></main>;
+
+  return <main className="mx-auto max-w-[1600px] p-3 pb-16 md:p-7 md:pb-20"><div className="mb-5"><div className="label-caps text-[#64743b]">Customer records</div><h1 className="mt-2 font-display text-4xl font-bold tracking-[-0.05em] text-[#29231f] md:text-6xl">Clients</h1><p className="mt-3 text-base text-[#786e66]">Add and maintain customer contact and property records. Schedule service calls and jobs from the Appointments calendar.</p></div>{message && <div role="status" className="mb-5 rounded-sm border border-[#c9c0b5] bg-[#f7f2ea] px-4 py-3 text-sm text-[#5d5148]">{message}</div>}<div className="grid items-start gap-5 xl:grid-cols-2"><form onSubmit={addCustomer} className="workbook-page rounded-md p-5 md:p-7"><div className="label-caps text-[#64743b]">New customer</div><h2 className="mt-1 font-display text-2xl font-bold">Add client and address</h2><div className="mt-5 grid gap-3 sm:grid-cols-2">{field('Name', customer.name, (value) => setCustomer((current) => ({ ...current, name: value })), 'text', true)}{field('Email', customer.email, (value) => setCustomer((current) => ({ ...current, email: value })), 'email')}{field('Phone', customer.phone, (value) => setCustomer((current) => ({ ...current, phone: value })))}{field('Service address', customer.address, (value) => setCustomer((current) => ({ ...current, address: value })), 'text', true)}{field('City', customer.city, (value) => setCustomer((current) => ({ ...current, city: value })))}{field('State', customer.region, (value) => setCustomer((current) => ({ ...current, region: value })))}{field('ZIP', customer.zip, (value) => setCustomer((current) => ({ ...current, zip: value })))}{field('Access notes', customer.accessNotes, (value) => setCustomer((current) => ({ ...current, accessNotes: value })) )}</div><button type="submit" disabled={addingCustomer} className="action-primary mt-5">{addingCustomer ? 'Saving customer…' : 'Save customer record'}</button></form><section className="workbook-page rounded-md p-5 md:p-7"><div className="label-caps text-[#64743b]">Saved records</div><h2 className="mt-1 font-display text-2xl font-bold">Customer directory</h2>{customers.length === 0 ? <p className="mt-4 text-sm text-[#786e66]">No customer records yet. Add the first customer on the left.</p> : <div className="mt-4 space-y-2">{customers.map((item) => <article key={item.id} className={`rounded-sm border p-3 ${selectedCustomerId === item.id ? 'border-[#64743b] bg-[#eef2e6]' : 'border-[#d3cbc0] bg-white/60'}`}><button type="button" className="w-full text-left" onClick={() => setSelectedCustomerId(item.id)}><div className="font-bold text-[#29231f]">{item.name}</div><div className="mt-1 text-sm text-[#786e66]">{item.email || 'No email'}{item.phone ? ` · ${item.phone}` : ''}</div>{item.properties[0] && <div className="mt-1 text-xs text-[#786e66]">{item.properties[0].addressLine1}, {item.properties[0].city || ''} {item.properties[0].region || ''} {item.properties[0].postalCode || ''}</div>}</button></article>)}</div>}</section></div></main>;
 }
 
 function OperationsPanel({ panel, companyName, logoSrc, approvedJobId, onOpenClients }: { panel: PanelId; companyName: string; logoSrc?: string; approvedJobId?: string; onOpenClients?: () => void }) {
