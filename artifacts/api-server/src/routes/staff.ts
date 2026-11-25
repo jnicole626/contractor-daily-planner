@@ -100,7 +100,6 @@ router.post(
       const invitation = await clerkClient.invitations.createInvitation({
         emailAddress,
         redirectUrl: getInvitationRedirectUrl(req),
-        redirectUrl: "/sign-up",
         publicMetadata: { role: "staff" },
         notify: true,
       });

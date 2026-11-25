@@ -5,7 +5,6 @@ import { requireStaffAccess } from "../middlewares/staffAuth";
 import { z } from "zod/v4";
 import { sendEstimateEmail } from "../lib/mailer";
 import { createEstimateAttachments } from "../lib/estimate-documents";
-import { requireStaffAccess } from "../middlewares/staffAuth";
 import {
   customers,
   db,

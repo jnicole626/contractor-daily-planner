@@ -141,14 +141,18 @@ export function createDirectJob(input: DirectJobInput) {
   return request<{ job: { id: string; jobNumber: string; title: string } }>('/api/jobs', { method: 'POST', body: JSON.stringify(input) });
 }
 
-export function scheduleApprovedJob(jobId: string, scheduledStart: string, scheduledEnd: string) {
-  return request<{ job: JobRecord }>(`/api/jobs/${encodeURIComponent(jobId)}/schedule`, {
-    method: 'POST',
-    body: JSON.stringify({ scheduledStart, scheduledEnd }),
-export function scheduleApprovedJob(jobId: string, serviceDate: string) {
+export function scheduleApprovedJob(jobId: string, scheduledStart: string, scheduledEnd: string): Promise<{ job: JobRecord }>;
+export function scheduleApprovedJob(jobId: string, serviceDate: string): Promise<{ job: JobRecord }>;
+export function scheduleApprovedJob(jobId: string, firstDate: string, secondDate?: string) {
+  if (secondDate !== undefined) {
+    return request<{ job: JobRecord }>(`/api/jobs/${encodeURIComponent(jobId)}/schedule`, {
+      method: 'POST',
+      body: JSON.stringify({ scheduledStart: firstDate, scheduledEnd: secondDate }),
+    });
+  }
   return request<{ job: JobRecord }>(`/api/jobs/${encodeURIComponent(jobId)}`, {
     method: 'PATCH',
-    body: JSON.stringify({ serviceDate, status: 'scheduled' }),
+    body: JSON.stringify({ serviceDate: firstDate, status: 'scheduled' }),
   });
 }
 
