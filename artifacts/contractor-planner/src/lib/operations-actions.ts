@@ -250,3 +250,13 @@ export function saveWorkdeskTime(entry: Omit<WorkdeskTimeEntry, 'entryDate' | 'b
 export function deleteWorkdeskTime(id: string) {
   return request(`/api/workdesk-time/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
+
+export function rescheduleJob(jobId: string, scheduledStart: string, scheduledEnd: string) {
+  return request<{ job: JobRecord }>(`/api/jobs/${encodeURIComponent(jobId)}/reschedule`, {
+    method: 'POST', body: JSON.stringify({ scheduledStart, scheduledEnd }),
+  });
+}
+
+export function cancelJob(jobId: string) {
+  return request<{ job: JobRecord }>(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' });
+}

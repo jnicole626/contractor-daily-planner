@@ -512,18 +512,19 @@ router.post("/jobs/:jobId/schedule", async (req, res) => {
   }
 });
 
-router.post("/jobs/:jobId/weather-reschedule", async (req, res) => {
+router.post(["/jobs/:jobId/reschedule", "/jobs/:jobId/weather-reschedule"], async (req, res) => {
   const jobId = param(req, res, "jobId");
   if (!jobId) return;
-  const parsed = weatherRescheduleSchema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: "Invalid weather reschedule.", details: parsed.error.flatten() });
+  const weather = req.path.endsWith("/weather-reschedule");
+  const parsed = weatherRescheduleSchema.safeParse(weather ? req.body : { ...req.body, weatherDelayReason: "Rescheduled in Workdesk" });
+  if (!parsed.success) return fail(res, 400, "Choose a valid start time and later end time.");
   try {
     const result = await db.transaction(async (tx) => {
       await tx.execute(sql`SELECT ${jobs.id} FROM ${jobs} WHERE ${jobs.id} = ${jobId} FOR UPDATE`);
       const [job] = await tx.select().from(jobs).where(eq(jobs.id, jobId)).limit(1);
       if (!job) throw new RouteError(404, "Job not found.");
-      if (!["approved", "scheduled", "in_progress"].includes(job.status)) throw new RouteError(409, "Only active jobs can be weather-rescheduled.");
-      if (!job.scheduledStart || !job.scheduledEnd) throw new RouteError(409, "Schedule the job before recording a weather reschedule.");
+      if (!["approved", "scheduled", "in_progress"].includes(job.status)) throw new RouteError(409, "Only active jobs can be rescheduled.");
+      if (!job.scheduledStart || !job.scheduledEnd) throw new RouteError(409, "Schedule this job before changing its time.");
       const now = new Date();
       const newStart = new Date(parsed.data.scheduledStart);
       const newEnd = new Date(parsed.data.scheduledEnd);
@@ -567,14 +568,34 @@ router.post("/jobs/:jobId/weather-reschedule", async (req, res) => {
         changedAt: now,
       }).returning();
       const [updatedJob] = await tx.update(jobs).set({
-        status: "scheduled", scheduledStart: newStart, scheduledEnd: newEnd,
-        weatherDelayed: true, weatherDelayReason: parsed.data.weatherDelayReason, weatherDelayedAt: now,
+        status: job.status === "in_progress" ? "in_progress" : "scheduled", scheduledStart: newStart, scheduledEnd: newEnd, serviceDate: localStart.dateKey, updatedAt: now,
+        ...(weather ? { weatherDelayed: true, weatherDelayReason: parsed.data.weatherDelayReason, weatherDelayedAt: now } : {}),
       }).where(eq(jobs.id, jobId)).returning();
       return { job: updatedJob, scheduleHistory: history };
     });
     return res.json(result);
   } catch (error) {
-    return handleError(req, res, error, "Could not weather-reschedule job.");
+    return handleError(req, res, error, "Could not reschedule the job.");
+  }
+});
+
+router.post("/jobs/:jobId/cancel", async (req, res) => {
+  const id = param(req, res, "jobId");
+  if (!id) return;
+  try {
+    const job = await db.transaction(async (tx) => {
+      const [current] = await tx.select().from(jobs).where(eq(jobs.id, id)).for("update");
+      if (!current) throw new RouteError(404, "Job not found.");
+      if (current.status === "cancelled") return current;
+      if (!["approved", "scheduled", "in_progress"].includes(current.status)) throw new RouteError(409, "Only active jobs can be cancelled.");
+      const [invoice] = await tx.select({ id: invoices.id }).from(invoices).where(eq(invoices.jobId, id)).limit(1);
+      if (invoice) throw new RouteError(409, "A job with an invoice cannot be cancelled here.");
+      const [updated] = await tx.update(jobs).set({ status: "cancelled", updatedAt: new Date() }).where(eq(jobs.id, id)).returning();
+      return updated;
+    });
+    return res.json({ job });
+  } catch (error) {
+    return handleError(req, res, error, "Could not cancel the job.");
   }
 });
 

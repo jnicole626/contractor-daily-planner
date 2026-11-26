@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
 type GoogleTokenResponse = { access_token?: string; error?: string };
 type GoogleTokenClient = { requestAccessToken: (options?: { prompt?: string }) => void };
@@ -18,7 +18,7 @@ type GoogleWindow = Window & {
 };
 
 const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined;
-const CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar.events.owned';
+const GOOGLE_SCOPES = 'openid email https://www.googleapis.com/auth/calendar.events.owned';
 
 function loadGoogleIdentity(): Promise<NonNullable<GoogleWindow['google']>> {
   const existing = (window as GoogleWindow).google;
@@ -46,32 +46,48 @@ function loadGoogleIdentity(): Promise<NonNullable<GoogleWindow['google']>> {
 export function useGoogleCalendar() {
   const [accessToken, setAccessToken] = useState('');
   const [status, setStatus] = useState('');
+  const [email, setEmail] = useState('');
+  const [connecting, setConnecting] = useState(false);
+  const pending = useRef(false);
   const connect = useCallback(async () => {
     if (!clientId) {
       setStatus('Google Calendar needs VITE_GOOGLE_CLIENT_ID configured in Replit.');
       return;
     }
+    if (pending.current) return;
+    pending.current = true;
+    setAccessToken('');
+    setEmail('');
+    setConnecting(true);
+    setStatus('Choose the Google account you use for work.');
+    const finish = () => { pending.current = false; setConnecting(false); };
     try {
       const google = await loadGoogleIdentity();
       const tokenClient = google.accounts!.oauth2!.initTokenClient({
         client_id: clientId,
-        scope: CALENDAR_SCOPE,
-        callback: (response) => {
-          if (response.error || !response.access_token) {
-            setStatus('Google Calendar was not connected. Choose the work account and approve calendar access.');
-            return;
-          }
-          setAccessToken(response.access_token);
-          setStatus('Google Calendar is connected for this session.');
+        scope: GOOGLE_SCOPES,
+        callback: async (response) => {
+          try {
+            if (response.error || !response.access_token) throw new Error('Choose your work account and approve calendar access.');
+            const identity = await fetch('https://openidconnect.googleapis.com/v1/userinfo', { headers: { Authorization: `Bearer ${response.access_token}` } });
+            const account: { email?: string } = await identity.json();
+            if (!identity.ok || !account.email) throw new Error('Could not verify the Google account. Connect again.');
+            setEmail(account.email);
+            setAccessToken(response.access_token);
+            setStatus('');
+          } catch (error) {
+            setStatus(error instanceof Error ? error.message : 'Google Calendar could not connect.');
+          } finally { finish(); }
         },
-        error_callback: () => setStatus('Google sign-in was closed or could not complete. Try again.'),
+        error_callback: () => { finish(); setStatus('Google sign-in was closed or could not complete. Try again.'); },
       });
       tokenClient.requestAccessToken({ prompt: 'select_account' });
     } catch (error) {
+      finish();
       setStatus(error instanceof Error ? error.message : 'Google sign-in could not load.');
     }
   }, []);
-  return { accessToken, connected: Boolean(accessToken), status, configured: Boolean(clientId), connect };
+  return { accessToken, connected: Boolean(accessToken), status, email, connecting, configured: Boolean(clientId), connect };
 }
 
 type Appointment = { title: string; start: string; end: string; location: string; description: string };
