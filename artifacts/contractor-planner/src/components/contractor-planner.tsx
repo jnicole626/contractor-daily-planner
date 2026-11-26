@@ -61,7 +61,7 @@ import { createCustomer, createDirectJob, getCustomers, type CustomerRecord } fr
 import { FinancialsPanel } from './financials-panel';
 import { JobSchedulePanel } from './job-schedule-panel';
 
-type BidCategory = 'Handyman' | 'Lawn Care' | 'Landscape';
+type BidCategory = 'Handyman' | 'Lawn Care' | 'Landscape' | 'Hauling' | 'Cleaning Only' | 'Combined Packages' | 'Quoted Add-ons';
 type BidStatus = EstimateVersionStatus;
 type JobProgress = 'not_started' | 'scheduled' | 'in_progress' | 'complete';
 type PanelId = 'bid' | 'timesheets' | 'appointments' | 'morning' | 'site' | 'materials' | 'financials' | 'compliance' | 'clients';
@@ -133,7 +133,9 @@ type TimesheetEntry = {
 // LawnStarter 2026 lawn-care cost guide, and Angi's Johnson City, TX service listings.
 const LOCAL_PRICING_NOTE = 'Johnson City, TX starting averages · flat prices are for the completed visit or job, not an hourly wage. Adjust for access, travel, materials, disposal, and job complexity.';
 
-const LIBRARY: Record<BidCategory, { service: string; unit: string; rate: number }[]> = {
+type CatalogService = { service: string; unit: string; rate: number; pricing?: 'starting' | 'quote'; note?: string };
+
+const LIBRARY: Record<BidCategory, CatalogService[]> = {
   Handyman: [
     { service: 'Service call / diagnostic visit', unit: 'visit', rate: 175 },
     { service: 'Small repair minimum', unit: 'job', rate: 175 },
@@ -173,6 +175,57 @@ const LIBRARY: Record<BidCategory, { service: string; unit: string; rate: number
     { service: 'Grading & finish soil', unit: 'crew hour', rate: 110 },
     { service: 'Tree or large shrub installation', unit: 'tree', rate: 285 },
     { service: 'Low-voltage landscape lighting', unit: 'fixture', rate: 165 },
+  ],
+  "Hauling": [
+    { service: "Pickup load", unit: "load", rate: 150, pricing: "starting" },
+    { service: "Quarter trailer load", unit: "load", rate: 300 },
+    { service: "Half trailer load", unit: "load", rate: 450 },
+    { service: "Three-quarter trailer load", unit: "load", rate: 600 },
+    { service: "Full or additional full trailer load", unit: "load", rate: 800 },
+  ],
+  "Cleaning Only": [
+    { service: "Small single-wide trailer", unit: "property", rate: 275 },
+    { service: "Large single-wide trailer", unit: "property", rate: 375 },
+    { service: "2-bedroom home", unit: "property", rate: 450 },
+    { service: "3-bedroom home", unit: "property", rate: 650 },
+    { service: "4-bedroom home", unit: "property", rate: 850 },
+  ],
+  "Combined Packages": [
+    { service: "Small single-wide · Light", unit: "property", rate: 650, pricing: "starting" },
+    { service: "Small single-wide · Moderate", unit: "property", rate: 950, pricing: "starting" },
+    { service: "Small single-wide · Heavy", unit: "property", rate: 1400, pricing: "starting", note: "Walkthrough quote required." },
+    { service: "Large single-wide · Light", unit: "property", rate: 850, pricing: "starting" },
+    { service: "Large single-wide · Moderate", unit: "property", rate: 1250, pricing: "starting" },
+    { service: "Large single-wide · Heavy", unit: "property", rate: 1800, pricing: "starting", note: "Walkthrough quote required." },
+    { service: "Small 2-bedroom · Light", unit: "property", rate: 950, pricing: "starting" },
+    { service: "Small 2-bedroom · Moderate", unit: "property", rate: 1400, pricing: "starting" },
+    { service: "Small 2-bedroom · Heavy", unit: "property", rate: 1900, pricing: "starting", note: "Walkthrough quote required." },
+    { service: "Average 2-bedroom · Light", unit: "property", rate: 1200, pricing: "starting" },
+    { service: "Average 2-bedroom · Moderate", unit: "property", rate: 1700, pricing: "starting" },
+    { service: "Average 2-bedroom · Heavy", unit: "property", rate: 2300, pricing: "starting", note: "Walkthrough quote required." },
+    { service: "Small 3-bedroom · Light", unit: "property", rate: 1400, pricing: "starting" },
+    { service: "Small 3-bedroom · Moderate", unit: "property", rate: 1950, pricing: "starting" },
+    { service: "Small 3-bedroom · Heavy", unit: "property", rate: 2700, pricing: "starting", note: "Walkthrough quote required." },
+    { service: "Average 3-bedroom · Light", unit: "property", rate: 1650, pricing: "starting" },
+    { service: "Average 3-bedroom · Moderate", unit: "property", rate: 2300, pricing: "starting" },
+    { service: "Average 3-bedroom · Heavy", unit: "property", rate: 3200, pricing: "starting", note: "Walkthrough quote required." },
+    { service: "Larger 3-bedroom · Light", unit: "property", rate: 1950, pricing: "starting" },
+    { service: "Larger 3-bedroom · Moderate", unit: "property", rate: 2700, pricing: "starting" },
+    { service: "Larger 3-bedroom · Heavy", unit: "property", rate: 3600, pricing: "starting", note: "Walkthrough quote required." },
+    { service: "Average 4-bedroom · Light", unit: "property", rate: 2200, pricing: "starting" },
+    { service: "Average 4-bedroom · Moderate", unit: "property", rate: 3000, pricing: "starting" },
+    { service: "Average 4-bedroom · Heavy", unit: "property", rate: 4000, pricing: "starting", note: "Walkthrough quote required." },
+  ],
+  "Quoted Add-ons": [
+    { service: "Garage or shed cleanout", unit: "quote", rate: 0, pricing: "quote", note: "Quote separately based on volume, access, and disposal" },
+    { service: "Appliance interior cleaning", unit: "appliance", rate: 0, pricing: "quote", note: "Quote separately per appliance" },
+    { service: "Cabinet interior cleaning", unit: "quote", rate: 0, pricing: "quote", note: "Quote based on quantity and condition" },
+    { service: "Interior window cleaning", unit: "quote", rate: 0, pricing: "quote", note: "Quote based on window count and condition" },
+    { service: "Heavy grease removal", unit: "quote", rate: 0, pricing: "quote", note: "Condition-based quote" },
+    { service: "Excessive pet hair", unit: "quote", rate: 0, pricing: "quote", note: "Condition-based quote" },
+    { service: "Extra disposal / dump fees", unit: "quote", rate: 0, pricing: "quote", note: "At cost + handling; document actual disposal cost" },
+    { service: "Extended travel", unit: "quote", rate: 0, pricing: "quote", note: "Quote separately outside normal service area" },
+    { service: "Other / add-on service", unit: "quote", rate: 0, pricing: "quote", note: "Describe the service in the scope of work." },
   ],
 };
 
@@ -264,6 +317,10 @@ const SERVICE_TYPE_BY_CATEGORY: Record<BidCategory, FixedPriceEstimatePayload['s
   Handyman: 'handyman',
   'Lawn Care': 'lawn_care',
   Landscape: 'landscaping',
+  Hauling: 'handyman',
+  'Cleaning Only': 'handyman',
+  'Combined Packages': 'handyman',
+  'Quoted Add-ons': 'handyman',
 };
 
 const CATEGORY_BY_SERVICE_TYPE: Record<FixedPriceEstimatePayload['serviceType'], BidCategory> = {
@@ -277,18 +334,19 @@ function estimateServiceType(lines: BidLine[]): FixedPriceEstimatePayload['servi
   const counts = lines.reduce<Record<BidCategory, number>>((total, line) => {
     if (line.qty > 0 && line.rate > 0) total[line.category] += 1;
     return total;
-  }, { Handyman: 0, 'Lawn Care': 0, Landscape: 0 });
+  }, { Handyman: 0, 'Lawn Care': 0, Landscape: 0, Hauling: 0, 'Cleaning Only': 0, 'Combined Packages': 0, 'Quoted Add-ons': 0 });
   const category = (Object.keys(counts) as BidCategory[]).reduce((winner, category) =>
     counts[category] > counts[winner] ? category : winner, 'Handyman');
   return SERVICE_TYPE_BY_CATEGORY[category];
 }
 
 function categoryFromDescription(description: string, fallback: BidCategory) {
-  const match = description.match(/^\[(Handyman|Lawn Care|Landscape)\]\s*/);
-  return {
-    category: (match?.[1] as BidCategory | undefined) ?? fallback,
-    service: description.replace(/^\[(Handyman|Lawn Care|Landscape)\]\s*/, ''),
-  };
+  const match = description.match(/^\[([^\]]+)\]\s*/);
+  const category = match?.[1];
+  if (match && category && Object.prototype.hasOwnProperty.call(LIBRARY, category)) {
+    return { category: category as BidCategory, service: description.slice(match[0].length) };
+  }
+  return { category: fallback, service: description };
 }
 
 function buildEstimatePayload(draft: BidDraft, requireEmail = false): FixedPriceEstimatePayload {
@@ -305,6 +363,8 @@ function buildEstimatePayload(draft: BidDraft, requireEmail = false): FixedPrice
   if (!scopeSummary) throw new Error('Add a non-empty scope of work before saving this estimate.');
 
   const pricedLines = draft.lines.filter((line) => line.qty > 0 && line.unit.trim() && line.service.trim());
+  const unpricedAddOn = pricedLines.find((line) => line.category === 'Quoted Add-ons' && line.rate <= 0);
+  if (unpricedAddOn) throw new Error(`Enter a quoted rate for ${unpricedAddOn.service} before saving this estimate.`);
   const lineItems: FixedPriceEstimatePayload['lineItems'] = pricedLines.map((line) => ({
     id: line.id,
     category: 'labor' as const,
@@ -979,7 +1039,7 @@ function BidBuilder({
     setDraft((current) => current.status === 'accepted' ? current : ({
       ...current,
       updatedAt: new Date().toISOString(),
-      lines: [...current.lines, { id: `line-${Date.now()}-${current.lines.length}`, category: selectedCategory, ...service, qty: 1 }],
+      lines: [...current.lines, { id: `line-${Date.now()}-${current.lines.length}`, category: selectedCategory, service: service.service, unit: service.unit, rate: service.rate, qty: 1 }],
     }));
   const patchLine = (id: string, key: 'qty' | 'rate', value: number) =>
     setDraft((current) => current.status === 'accepted' ? current : ({
@@ -1039,6 +1099,10 @@ function BidBuilder({
             </button>
           ))}
         </div>
+        {selectedCategory === 'Hauling' && <p className="mb-3 text-xs text-[#786e66]">Adjust hauling rates for weight, distance, and dump fees.</p>}
+        {selectedCategory === 'Cleaning Only' && <p className="mb-3 text-xs text-[#786e66]">The property must be emptied before cleaning.</p>}
+        {selectedCategory === 'Combined Packages' && <p className="mb-3 text-xs text-[#786e66]">Package prices are starting rates. Heavy jobs require a walkthrough quote and may exceed the starting price.</p>}
+        {selectedCategory === 'Quoted Add-ons' && <p className="mb-3 text-xs text-[#786e66]">Enter the quoted rate for each add-on you include.</p>}
         <div className="grid gap-2 sm:grid-cols-2">
           {LIBRARY[selectedCategory].map((service) => (
             <button
@@ -1050,7 +1114,8 @@ function BidBuilder({
             >
               <span className="pr-2 text-xs font-bold leading-tight text-[#41372f]">
                 {service.service}
-                <span className="mt-0.5 block font-mono text-[10px] font-normal text-[#a39990]">{money(service.rate)} flat / {service.unit}</span>
+                <span className="mt-0.5 block font-mono text-[10px] font-normal text-[#a39990]">{service.pricing === 'quote' ? 'Quote separately' : `${service.pricing === 'starting' ? 'From ' : ''}${money(service.rate)} / ${service.unit}`}</span>
+                {service.note && <span className="mt-1 block font-normal text-[#786e66]">{service.note}</span>}
               </span>
               <Plus size={15} className="shrink-0 text-[#a39990] group-hover:text-[#64743b]" />
             </button>
@@ -1113,7 +1178,9 @@ function EstimateSummary({
   const overhead = overheadCents / 100;
   const total = (subtotalCents + overheadCents) / 100;
   const readinessCount = Object.values(draft.readiness).filter(Boolean).length;
-  const categoryTotals = (Object.keys(LIBRARY) as BidCategory[]).map((category) => ({
+  const categoryTotals = (Object.keys(LIBRARY) as BidCategory[])
+    .filter((category) => category === 'Handyman' || category === 'Lawn Care' || category === 'Landscape' || draft.lines.some((line) => line.category === category))
+    .map((category) => ({
     category,
     total: draft.lines.filter((line) => line.category === category).reduce((sum, line) => sum + bidLineTotalCents(line) / 100, 0),
   }));
@@ -1391,3 +1458,4 @@ export function ContractorPlanner({ userName, isOwner, onSignOut }: { userName?:
     </div>
   );
 }
+
