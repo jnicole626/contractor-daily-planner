@@ -92,7 +92,9 @@ type BidDraft = {
   contact: string;
   siteType: string;
   startDate: string;
-  crew: string;
+  workers: string;
+  days: string;
+  scheduleNotes: string;
   scope: string;
   siteNotes: string;
   clientNotes: string;
@@ -252,7 +254,9 @@ const createBlankDraft = (overhead = 18): BidDraft => ({
   contact: '',
   siteType: 'Single-family home',
   startDate: '',
-  crew: '1 owner · 1 day',
+  workers: '1',
+  days: '1',
+  scheduleNotes: '',
   scope: '',
   siteNotes: '',
   clientNotes: '',
@@ -352,6 +356,8 @@ function categoryFromDescription(description: string, fallback: BidCategory) {
   return { category: fallback, service: description };
 }
 
+const CREW_PLAN_LINE = /^Crew plan: (\d+) workers?, (\d+) days?\s*$/m;
+
 function buildEstimatePayload(draft: BidDraft, requireEmail = false): FixedPriceEstimatePayload {
   const customerName = draft.client.trim();
   const customerEmail = draft.customerEmail.trim();
@@ -364,6 +370,12 @@ function buildEstimatePayload(draft: BidDraft, requireEmail = false): FixedPrice
   if (!propertyAddress) throw new Error('Add the service address before saving this estimate.');
   if (!jobTitle) throw new Error('Add a job or estimate name before saving this estimate.');
   if (!scopeSummary) throw new Error('Add a non-empty scope of work before saving this estimate.');
+
+  const workers = Number(draft.workers);
+  const days = Number(draft.days);
+  if (![workers, days].every((value) => Number.isSafeInteger(value) && value >= 1)) {
+    throw new Error('Enter a whole number of at least 1 for workers and days.');
+  }
 
   const pricedLines = draft.lines.filter((line) => line.qty > 0 && line.unit.trim() && line.service.trim());
   const unpricedAddOn = pricedLines.find((line) => line.category === 'Quoted Add-ons' && line.rate <= 0);
@@ -413,12 +425,13 @@ function buildEstimatePayload(draft: BidDraft, requireEmail = false): FixedPrice
     depositType: 'none',
     depositValue: null,
     paymentTerms: '',
-    scheduleTerms: '',
+    scheduleTerms: [`Crew plan: ${workers} ${workers === 1 ? 'worker' : 'workers'}, ${days} ${days === 1 ? 'day' : 'days'}`, draft.scheduleNotes].filter(Boolean).join('\n'),
     expirationDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
   };
 }
 
 function savedEstimateToDraft(saved: SavedEstimate, updatedAt = new Date().toISOString()): BidDraft {
+  const crewPlan = saved.draft.scheduleTerms?.match(CREW_PLAN_LINE);
   const overheadItem = saved.draft.lineItems.find((item) => item.id.startsWith('overhead-') || (item.category === 'other' && /^Overhead & margin \(([\d.]+)%\)$/.test(item.description)));
   const overheadMatch = overheadItem?.id.match(/^overhead-([\d.]+)$/) ?? overheadItem?.description.match(/^Overhead & margin \(([\d.]+)%\)$/);
   const fallbackCategory = CATEGORY_BY_SERVICE_TYPE[saved.draft.serviceType];
@@ -448,7 +461,9 @@ function savedEstimateToDraft(saved: SavedEstimate, updatedAt = new Date().toISO
     contact: '',
     siteType: 'Single-family home',
     startDate: '',
-    crew: '1 owner · 1 day',
+    workers: crewPlan?.[1] ?? '1',
+    days: crewPlan?.[2] ?? '1',
+    scheduleNotes: saved.draft.scheduleTerms?.replace(CREW_PLAN_LINE, '').trim() ?? '',
     scope: saved.draft.scopeSummary,
     siteNotes: saved.draft.accessNotes || saved.draft.assumptions || '',
     clientNotes: saved.draft.exclusions || '',
@@ -1089,8 +1104,11 @@ function BidBuilder({
           <TextField label="Access / site conditions" value={draft.siteNotes} onChange={(value) => update('siteNotes', value)} placeholder="Gate code, pets, slope, irrigation, parking, disposal…" />
         </div>
         <div className="mt-3 rounded-sm border border-[#d3cbc0] bg-[#e9e3d9]/70 p-3">
-          <SelectField label="Crew plan" value={draft.crew} onChange={(value) => update('crew', value)} options={['1 tech · 1 day', '2 techs · 1 day', '2 techs · 2 days', 'Landscape crew · 3 days', 'Helper / vendor allowance']} />
-          <p className="mt-2 flex items-center gap-2 font-mono text-[10px] uppercase tracking-wide text-[#8a7e73]"><Users size={13} /> Adjust quantities after the site walk.</p>
+          <div className="mb-2 flex items-center gap-2"><Users size={14} /><span className="label-caps">Crew plan</span></div>
+          <div className="grid grid-cols-2 gap-3">
+            <label><span className="label-caps">Workers</span><input type="number" inputMode="numeric" min="1" step="1" value={draft.workers} onChange={(event) => update('workers', event.target.value)} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" /></label>
+            <label><span className="label-caps">Days</span><input type="number" inputMode="numeric" min="1" step="1" value={draft.days} onChange={(event) => update('days', event.target.value)} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" /></label>
+          </div>
         </div>
 
         <SectionRule title="Service Library" icon={Wrench} />
