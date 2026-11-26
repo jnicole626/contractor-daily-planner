@@ -43,6 +43,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { useAuth } from '@clerk/react';
 import { useEffect, useMemo, useState, type ChangeEvent, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import {
   createEstimateRevision,
@@ -703,26 +704,103 @@ function OpsCards({ items, prefix }: { items: { title: string; meta: string; sta
   );
 }
 
-function OpsChecklist({ items, prefix }: { items: { label: string; meta?: string; initial?: boolean }[]; prefix: string }) {
-  const [checked, setChecked] = useState<Record<number, boolean>>(() => Object.fromEntries(items.map((item, index) => [index, !!item.initial])));
+type ChecklistNote = { id: string; text: string; checked: boolean };
+
+function ChecklistPanel() {
+  const { userId } = useAuth();
+  const storageKey = `contractor-planner-checklist:${userId}`;
+  const [notes, setNotes] = useState(() => readStorage<ChecklistNote[]>(storageKey, []));
+  const [draft, setDraft] = useState('');
+  const [error, setError] = useState('');
+
+  function saveNotes(next: ChecklistNote[]) {
+    try {
+      window.localStorage.setItem(storageKey, JSON.stringify(next));
+      setNotes(next);
+      setError('');
+      return true;
+    } catch {
+      setError('Could not save checklist notes in this browser.');
+      return false;
+    }
+  }
+
   return (
-    <div className="space-y-1 rounded-sm border border-[#d3cbc0] bg-white/60 p-3">
-      {items.map((item, index) => (
-        <button
-          data-testid={`button-${prefix}-${index}`}
-          type="button"
-          key={item.label}
-          onClick={() => setChecked((current) => ({ ...current, [index]: !current[index] }))}
-          className={`flex w-full items-start gap-2 rounded-sm p-2 text-left transition-colors hover:bg-[#e8e0d5] ${checked[index] ? 'opacity-60' : ''}`}
-        >
-          <span className={`mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-sm border ${checked[index] ? 'border-[#64743b] bg-[#64743b] text-white' : 'border-[#9d9185] bg-white/70 text-transparent'}`}><Check size={13} strokeWidth={3} /></span>
-          <span>
-            <span className={`block text-sm font-medium ${checked[index] ? 'text-[#786e66] line-through' : 'text-[#332b25]'}`}>{item.label}</span>
-            {item.meta && <span className="mt-0.5 block font-mono text-[10px] text-[#8a7e73]">{item.meta}</span>}
-          </span>
-        </button>
-      ))}
-    </div>
+    <main className="mx-auto max-w-[1600px] p-3 pb-16 md:p-7 md:pb-20">
+      <h1 className="font-display text-4xl font-bold tracking-tight md:text-6xl">Checklists</h1>
+      <p className="mt-3 text-[#786e66]">Keep notes and reminders here. They’re saved in this browser.</p>
+      <section className="workbook-page mt-5 max-w-3xl rounded-md p-5 md:p-7" aria-label="Checklist notes">
+        <form onSubmit={(event) => {
+          event.preventDefault();
+          const text = draft.trim();
+          if (text && saveNotes([...notes, { id: crypto.randomUUID(), text, checked: false }])) setDraft('');
+        }}>
+          <label className="block">
+            <span className="label-caps">New note</span>
+            <textarea rows={3} required value={draft} onChange={(event) => setDraft(event.target.value)} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" />
+          </label>
+          <button type="submit" disabled={!draft.trim()} className="action-primary mt-3"><Plus size={16} /> Add note</button>
+        </form>
+        {error && <p role="alert" className="mt-3 text-sm text-[#a32e29]">{error}</p>}
+        {notes.length === 0 ? <p className="mt-5 text-sm text-[#786e66]">No notes yet.</p> : (
+          <ul className="mt-5 space-y-2">
+            {notes.map((note) => (
+              <li key={note.id} className="workbook-paper flex items-start gap-3 rounded-sm p-3">
+                <label className="flex min-w-0 flex-1 items-start gap-2">
+                  <input type="checkbox" checked={note.checked} onChange={(event) => {
+                    const checked = event.target.checked;
+                    saveNotes(notes.map((item) => item.id === note.id ? { ...item, checked } : item));
+                  }} className="mt-1 accent-[#64743b]" />
+                  <span className={`whitespace-pre-wrap break-words text-sm ${note.checked ? 'text-[#786e66] line-through' : ''}`}>{note.text}</span>
+                </label>
+                <button type="button" aria-label={`Delete note: ${note.text}`} onClick={() => saveNotes(notes.filter((item) => item.id !== note.id))} className="icon-button text-[#a32e29]"><Trash2 size={16} /></button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </main>
+  );
+}
+
+function StaffInvitationForm() {
+  const [email, setEmail] = useState('');
+  const [sending, setSending] = useState(false);
+  const [feedback, setFeedback] = useState<{ text: string; error: boolean }>();
+
+  return (
+    <form className="mt-4 border-t border-[#d3cbc0] pt-3" onSubmit={async (event) => {
+      event.preventDefault();
+      if (sending || !email.trim()) return;
+      setSending(true);
+      setFeedback(undefined);
+      try {
+        const response = await fetch('/api/staff/invitations', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: email.trim() }),
+        });
+        const result: { error?: string; status?: string } | null = await response.json().catch(() => null);
+        if (!response.ok || !result?.status) throw new Error(result?.error || 'Could not send the invitation.');
+        setFeedback({ text: result.status === 'access_granted' ? 'Staff access enabled for this account.' : 'Staff invitation sent.', error: false });
+        setEmail('');
+      } catch (error) {
+        setFeedback({ text: error instanceof Error ? error.message : 'Could not send the invitation.', error: true });
+      } finally {
+        setSending(false);
+      }
+    }}>
+      <h3 className="label-caps">Invite user</h3>
+      <label className="mt-2 block text-sm">
+        Staff email
+        <input type="email" required maxLength={254} value={email} disabled={sending} onChange={(event) => setEmail(event.target.value)} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" />
+      </label>
+      <button type="submit" disabled={sending || !email.trim()} className="action-primary mt-3 w-full">
+        <UserCheck size={16} /> {sending ? 'Inviting…' : 'Send invitation'}
+      </button>
+      {feedback && <p role={feedback.error ? 'alert' : 'status'} className={`mt-2 text-sm ${feedback.error ? 'text-[#a32e29]' : 'text-[#236b4a]'}`}>{feedback.text}</p>}
+    </form>
   );
 }
 
@@ -775,19 +853,19 @@ function ClientsPanel() {
 }
 
 function OperationsPanel({ panel, companyName, logoSrc, approvedJobId }: { panel: PanelId; companyName: string; logoSrc?: string; approvedJobId?: string }) {
+  if (panel === 'compliance') return <ChecklistPanel />;
   if (panel === 'clients') return <ClientsPanel />;
   if (panel === 'appointments' || panel === 'site' || panel === 'morning') return <JobSchedulePanel key={panel} todayOnly={panel === 'morning'} initialJobId={approvedJobId} showCalendar={panel === 'appointments'} />;
   if (panel === 'financials') return <FinancialsPanel companyName={companyName} logoSrc={logoSrc} officePhone={COMPANY_OFFICE} cellPhone={COMPANY_CELL} email={COMPANY_EMAIL} />;
-  const details: Record<Exclude<PanelId, 'bid' | 'timesheets'>, { eyebrow: string; title: string; description: string; action: string }> = {
+  const details: Record<Exclude<PanelId, 'bid' | 'timesheets' | 'compliance'>, { eyebrow: string; title: string; description: string; action: string }> = {
     appointments: { eyebrow: 'Appointments · service calls and jobs', title: 'Appointments', description: 'Schedule customer visits and jobs, then send them to your connected Google Calendar.', action: 'Connect Google Calendar above to sync appointments.' },
     morning: { eyebrow: 'Today · ready for your first job', title: 'Today', description: 'Add your real visits and office follow-ups as they are booked.', action: 'Your daily schedule will appear here once you add a job.' },
     site: { eyebrow: 'Field work · no jobs yet', title: 'Field Work', description: 'Keep the field owner’s stops, progress notes, and closeout details together.', action: 'Create an estimate first, then use its job details here.' },
     materials: { eyebrow: 'Materials · no items yet', title: 'Materials', description: 'Track customer-approved materials, pickups, receipts, and disposal for real jobs.', action: 'Materials will appear here when you add them to a job.' },
     financials: { eyebrow: 'Money · no activity yet', title: 'Money', description: 'Keep estimate totals, expenses, invoices, and payments tied to actual work.', action: 'Financial activity will appear here after you save an estimate.' },
-    compliance: { eyebrow: 'Checklists · ready when needed', title: 'Checklists', description: 'Use simple safety, access, and closeout checks for each real visit.', action: 'No checklists have been added yet.' },
     clients: { eyebrow: 'Customer care · no customers yet', title: 'Clients', description: 'Keep customer contact, estimate follow-up, and closeout notes in one place.', action: 'Customers will appear here after you create your first estimate.' },
   };
-  const detail = details[panel as Exclude<PanelId, 'bid' | 'timesheets'>];
+  const detail = details[panel as Exclude<PanelId, 'bid' | 'timesheets' | 'compliance'>];
   return (
     <main className="mx-auto max-w-[1600px] p-3 pb-16 md:p-7 md:pb-20">
       <div className="mb-5 rounded-sm border border-[#c9c0b5] bg-[#f7f2ea] px-4 py-3 text-sm text-[#5d5148]"><strong>Ready for your real work.</strong> This area is empty until you add your own jobs and customers.</div>
@@ -1307,7 +1385,7 @@ export function ContractorPlanner({ userName, isOwner, onSignOut }: { userName?:
       {activePanel === 'bid' ? <main className="print-estimate mx-auto flex w-full max-w-[1600px] justify-center p-3 pb-16 md:p-7 md:pb-20"><div className="grid w-full grid-cols-1 items-start gap-2 rounded-xl bg-[#29231f] p-2 shadow-2xl ring-1 ring-[#1f1b18] md:p-3 xl:grid-cols-2 xl:gap-3"><BidBuilder draft={draft} setDraft={setDraft} selectedCategory={selectedCategory} setSelectedCategory={setSelectedCategory} /><EstimateSummary draft={draft} settings={settings} setDraft={setDraft} onSave={() => void saveDraft()} onEmail={() => void emailEstimate()} onPrintEstimate={() => printDocument('estimate')} onDownloadEstimate={() => void downloadEstimate()} onDownloadAgreement={() => void downloadAgreement()} onOpenDrafts={() => setDraftDrawer(true)} isSaving={isSavingEstimate} isSending={isSendingEstimate} /></div></main> : activePanel === 'timesheets' ? <TimesheetsPanel entries={timesheets} setEntries={setTimesheets} jobs={jobs} companyName={settings.companyName} logoSrc={settings.logoDataUrl} onPrint={() => printDocument('timesheets')} onDownload={downloadTimesheets} /> : <OperationsPanel approvedJobId={approvedJobId} panel={activePanel} companyName={settings.companyName} logoSrc={settings.logoDataUrl} />}
       {activePanel === 'bid' && <div className="customer-estimate-only" dangerouslySetInnerHTML={{ __html: estimateDocumentMarkup(draft, settings) }} />}
 
-      {settingsOpen && <div className="fixed right-4 top-[74px] z-50 w-[min(340px,calc(100vw-2rem))] rounded-sm border border-[#554a40] bg-[#f4eee5] p-4 shadow-2xl"><div className="flex items-center justify-between"><div><div className="label-caps text-[#64743b]">Personalization</div><h2 className="font-display text-lg font-bold">Desk details</h2></div><button data-testid="button-close-settings" type="button" onClick={() => setSettingsOpen(false)} className="icon-button"><X size={16} /></button></div><label className="mt-4 block"><span className="label-caps">Company name</span><input data-testid="input-company-name" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.companyName} onChange={(event) => setSettings((current) => ({ ...current, companyName: event.target.value }))} /></label><label className="mt-3 block"><span className="label-caps">Estimator initials</span><input data-testid="input-estimator-name" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.estimatorName} onChange={(event) => setSettings((current) => ({ ...current, estimatorName: event.target.value }))} /></label><label className="mt-3 block"><span className="label-caps">Default overhead</span><select data-testid="select-default-overhead" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.defaultOverhead} onChange={(event) => setSettings((current) => ({ ...current, defaultOverhead: Number(event.target.value) }))}>{[10, 15, 18, 22, 25].map((value) => <option key={value} value={value}>{value}%</option>)}</select></label><div className="mt-4 border-t border-[#d3cbc0] pt-3"><span className="label-caps">Company logo</span><div className="mt-2 flex items-center gap-3">{settings.logoDataUrl ? <img src={settings.logoDataUrl} alt="Current company logo" className="size-12 rounded-sm border border-[#d3cbc0] bg-white object-contain p-1" /> : <div className="flex size-12 items-center justify-center rounded-sm border border-dashed border-[#b9afa2] text-[#a39990]"><Plus size={18} /></div>}<label className="action-secondary flex-1 cursor-pointer justify-center"><Upload size={14} /> {settings.logoDataUrl ? 'Replace logo' : 'Add logo'}<input data-testid="input-company-logo" type="file" accept="image/png,image/jpeg,image/svg+xml,image/webp" onChange={handleLogoUpload} className="sr-only" /></label></div>{settings.logoDataUrl && <button data-testid="button-remove-logo" type="button" onClick={() => setSettings((current) => ({ ...current, logoDataUrl: '' }))} className="mt-2 text-xs font-bold text-[#a32e29] hover:underline">Remove logo</button>}</div><div className="mt-4 border-t border-[#d3cbc0] pt-3 font-mono text-[10px] uppercase tracking-wider text-[#8e8176]">Personalization saved locally in this browser</div></div>}
+      {settingsOpen && <div className="fixed right-4 top-[74px] z-50 max-h-[calc(100dvh-90px)] w-[min(340px,calc(100vw-2rem))] overflow-y-auto rounded-sm border border-[#554a40] bg-[#f4eee5] p-4 shadow-2xl"><div className="flex items-center justify-between"><div><div className="label-caps text-[#64743b]">Personalization</div><h2 className="font-display text-lg font-bold">Desk details</h2></div><button data-testid="button-close-settings" type="button" onClick={() => setSettingsOpen(false)} className="icon-button"><X size={16} /></button></div><label className="mt-4 block"><span className="label-caps">Company name</span><input data-testid="input-company-name" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.companyName} onChange={(event) => setSettings((current) => ({ ...current, companyName: event.target.value }))} /></label><label className="mt-3 block"><span className="label-caps">Estimator initials</span><input data-testid="input-estimator-name" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.estimatorName} onChange={(event) => setSettings((current) => ({ ...current, estimatorName: event.target.value }))} /></label><label className="mt-3 block"><span className="label-caps">Default overhead</span><select data-testid="select-default-overhead" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.defaultOverhead} onChange={(event) => setSettings((current) => ({ ...current, defaultOverhead: Number(event.target.value) }))}>{[10, 15, 18, 22, 25].map((value) => <option key={value} value={value}>{value}%</option>)}</select></label><div className="mt-4 border-t border-[#d3cbc0] pt-3"><span className="label-caps">Company logo</span><div className="mt-2 flex items-center gap-3">{settings.logoDataUrl ? <img src={settings.logoDataUrl} alt="Current company logo" className="size-12 rounded-sm border border-[#d3cbc0] bg-white object-contain p-1" /> : <div className="flex size-12 items-center justify-center rounded-sm border border-dashed border-[#b9afa2] text-[#a39990]"><Plus size={18} /></div>}<label className="action-secondary flex-1 cursor-pointer justify-center"><Upload size={14} /> {settings.logoDataUrl ? 'Replace logo' : 'Add logo'}<input data-testid="input-company-logo" type="file" accept="image/png,image/jpeg,image/svg+xml,image/webp" onChange={handleLogoUpload} className="sr-only" /></label></div>{settings.logoDataUrl && <button data-testid="button-remove-logo" type="button" onClick={() => setSettings((current) => ({ ...current, logoDataUrl: '' }))} className="mt-2 text-xs font-bold text-[#a32e29] hover:underline">Remove logo</button>}</div>{isOwner && <StaffInvitationForm />}<div className="mt-4 border-t border-[#d3cbc0] pt-3 font-mono text-[10px] uppercase tracking-wider text-[#8e8176]">Personalization saved locally in this browser</div></div>}
       {draftDrawer && <DraftDrawer estimates={managedEstimates} currentId={draft.estimateId ?? ''} isLoading={isEstimateLoading} error={estimateError} onClose={() => setDraftDrawer(false)} onOpen={(estimateId) => void openEstimate(estimateId)} onNew={newEstimate} onApprove={approveEstimate} />}
       {toast && <div data-testid="status-toast" role="status" className="fixed bottom-5 left-1/2 z-[60] -translate-x-1/2 rounded-sm bg-[#29231f] px-4 py-3 font-mono text-xs font-bold text-[#f4eee5] shadow-xl">{toast}</div>}
     </div>
