@@ -61,7 +61,8 @@ import { createCustomer, createDirectJob, getCustomers, type CustomerRecord } fr
 import { FinancialsPanel } from './financials-panel';
 import { JobSchedulePanel } from './job-schedule-panel';
 
-type BidCategory = 'Handyman' | 'Lawn Care' | 'Landscape' | 'Hauling' | 'Cleaning Only' | 'Combined Packages' | 'Quoted Add-ons';
+type CatalogCategory = 'Handyman' | 'Lawn Care' | 'Landscape' | 'Hauling' | 'Cleaning Only' | 'Combined Packages' | 'Quoted Add-ons';
+type BidCategory = CatalogCategory | 'Custom';
 type BidStatus = EstimateVersionStatus;
 type JobProgress = 'not_started' | 'scheduled' | 'in_progress' | 'complete';
 type PanelId = 'bid' | 'timesheets' | 'appointments' | 'morning' | 'site' | 'materials' | 'financials' | 'compliance' | 'clients';
@@ -135,7 +136,7 @@ const LOCAL_PRICING_NOTE = 'Johnson City, TX starting averages · flat prices ar
 
 type CatalogService = { service: string; unit: string; rate: number; pricing?: 'starting' | 'quote'; note?: string };
 
-const LIBRARY: Record<BidCategory, CatalogService[]> = {
+const LIBRARY: Record<CatalogCategory, CatalogService[]> = {
   Handyman: [
     { service: 'Service call / diagnostic visit', unit: 'visit', rate: 175 },
     { service: 'Small repair minimum', unit: 'job', rate: 175 },
@@ -321,6 +322,7 @@ const SERVICE_TYPE_BY_CATEGORY: Record<BidCategory, FixedPriceEstimatePayload['s
   'Cleaning Only': 'handyman',
   'Combined Packages': 'handyman',
   'Quoted Add-ons': 'handyman',
+  Custom: 'handyman',
 };
 
 const CATEGORY_BY_SERVICE_TYPE: Record<FixedPriceEstimatePayload['serviceType'], BidCategory> = {
@@ -334,7 +336,7 @@ function estimateServiceType(lines: BidLine[]): FixedPriceEstimatePayload['servi
   const counts = lines.reduce<Record<BidCategory, number>>((total, line) => {
     if (line.qty > 0 && line.rate > 0) total[line.category] += 1;
     return total;
-  }, { Handyman: 0, 'Lawn Care': 0, Landscape: 0, Hauling: 0, 'Cleaning Only': 0, 'Combined Packages': 0, 'Quoted Add-ons': 0 });
+  }, { Handyman: 0, 'Lawn Care': 0, Landscape: 0, Hauling: 0, 'Cleaning Only': 0, 'Combined Packages': 0, 'Quoted Add-ons': 0, Custom: 0 });
   const category = (Object.keys(counts) as BidCategory[]).reduce((winner, category) =>
     counts[category] > counts[winner] ? category : winner, 'Handyman');
   return SERVICE_TYPE_BY_CATEGORY[category];
@@ -343,7 +345,7 @@ function estimateServiceType(lines: BidLine[]): FixedPriceEstimatePayload['servi
 function categoryFromDescription(description: string, fallback: BidCategory) {
   const match = description.match(/^\[([^\]]+)\]\s*/);
   const category = match?.[1];
-  if (match && category && Object.prototype.hasOwnProperty.call(LIBRARY, category)) {
+  if (match && category && Object.prototype.hasOwnProperty.call(SERVICE_TYPE_BY_CATEGORY, category)) {
     return { category: category as BidCategory, service: description.slice(match[0].length) };
   }
   return { category: fallback, service: description };
@@ -1030,16 +1032,21 @@ function BidBuilder({
 }: {
   draft: BidDraft;
   setDraft: Dispatch<SetStateAction<BidDraft>>;
-  selectedCategory: BidCategory;
-  setSelectedCategory: Dispatch<SetStateAction<BidCategory>>;
+  selectedCategory: CatalogCategory;
+  setSelectedCategory: Dispatch<SetStateAction<CatalogCategory>>;
 }) {
   const update = <K extends keyof BidDraft>(key: K, value: BidDraft[K]) =>
     setDraft((current) => current.status === 'accepted' ? current : ({ ...current, [key]: value, updatedAt: new Date().toISOString() }));
-  const addService = (service: { service: string; unit: string; rate: number }) =>
+  const [customName, setCustomName] = useState('');
+  const [customRate, setCustomRate] = useState('');
+  const [customPricing, setCustomPricing] = useState('flat');
+  const [customHours, setCustomHours] = useState('1');
+
+  const addService = (service: { service: string; unit: string; rate: number }, category: BidCategory = selectedCategory, qty = 1) =>
     setDraft((current) => current.status === 'accepted' ? current : ({
       ...current,
       updatedAt: new Date().toISOString(),
-      lines: [...current.lines, { id: `line-${Date.now()}-${current.lines.length}`, category: selectedCategory, service: service.service, unit: service.unit, rate: service.rate, qty: 1 }],
+      lines: [...current.lines, { id: `line-${Date.now()}-${current.lines.length}`, category, service: service.service, unit: service.unit, rate: service.rate, qty }],
     }));
   const patchLine = (id: string, key: 'qty' | 'rate', value: number) =>
     setDraft((current) => current.status === 'accepted' ? current : ({
@@ -1086,7 +1093,7 @@ function BidBuilder({
         <SectionRule title="Service Library" icon={Wrench} />
         <div className="mb-3 rounded-sm border border-[#c9d8b4] bg-[#eef4e5] px-3 py-2 text-xs leading-relaxed text-[#48552d]"><strong>Johnson City area pricing.</strong> {LOCAL_PRICING_NOTE}</div>
         <div className="mb-3 flex flex-wrap gap-2">
-          {(Object.keys(LIBRARY) as BidCategory[]).map((category) => (
+          {(Object.keys(LIBRARY) as CatalogCategory[]).map((category) => (
             <button
               data-testid={`button-category-${category.toLowerCase().replace(' ', '-')}`}
               type="button"
@@ -1122,19 +1129,56 @@ function BidBuilder({
           ))}
         </div>
 
-        <SectionRule title={`Flat-Rate Line Items · ${draft.lines.length}`} icon={Receipt} />
+        <SectionRule title="Custom Service" icon={Plus} />
+        <form className="mb-5 space-y-3" onSubmit={(event) => {
+          event.preventDefault();
+          const name = customName.trim();
+          const rate = Number(customRate);
+          const hourly = customPricing === 'hourly';
+          const quantity = hourly ? Number(customHours) : 1;
+          if (!name || !customRate.trim() || !Number.isFinite(rate) || rate < 0 || !Number.isFinite(quantity) || quantity <= 0) return;
+
+          addService({ service: name, unit: hourly ? 'hour' : 'job', rate }, 'Custom', quantity);
+          setCustomName('');
+          setCustomRate('');
+          setCustomHours('1');
+        }}>
+          <label className="block">
+            <span className="label-caps">Service name</span>
+            <input required value={customName} onChange={(event) => setCustomName(event.target.value)} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" />
+          </label>
+          <div className="grid gap-2 sm:grid-cols-3">
+            <label>
+              <span className="label-caps">Pricing</span>
+              <select value={customPricing} onChange={(event) => setCustomPricing(event.target.value)} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm">
+                <option value="flat">Flat fee</option>
+                <option value="hourly">Hourly rate</option>
+              </select>
+            </label>
+            <label>
+              <span className="label-caps">{customPricing === 'hourly' ? 'Rate per hour ($)' : 'Flat fee ($)'}</span>
+              <input type="number" min="0" step="0.01" required value={customRate} onChange={(event) => setCustomRate(event.target.value)} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" />
+            </label>
+            {customPricing === 'hourly' && <label>
+              <span className="label-caps">Estimated hours</span>
+              <input type="number" min="0.25" step="0.25" required value={customHours} onChange={(event) => setCustomHours(event.target.value)} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" />
+            </label>}
+          </div>
+          <button type="submit" className="action-secondary"><Plus size={16} /> Add custom service</button>
+        </form>
+        <SectionRule title={`Line Items · ${draft.lines.length}`} icon={Receipt} />
         {draft.lines.length === 0 ? (
-          <div data-testid="empty-bid-lines" className="rounded-sm border border-dashed border-[#a99c90] bg-[#e9e3d9]/55 p-6 text-center font-mono text-xs text-[#786e66]">Choose flat-price services above to start the estimate.</div>
+          <div data-testid="empty-bid-lines" className="rounded-sm border border-dashed border-[#a99c90] bg-[#e9e3d9]/55 p-6 text-center font-mono text-xs text-[#786e66]">Choose a catalog service or add a custom service to start the estimate.</div>
         ) : (
           <div className="max-h-none space-y-2 overflow-visible">
             {draft.lines.map((line) => (
               <div data-testid={`row-bid-line-${line.id}`} key={line.id} className="grid grid-cols-[minmax(0,1fr)_58px_88px_26px] items-center gap-2 rounded-sm border border-[#ddd5ca] bg-white/65 p-2">
                 <div className="min-w-0">
                   <div className="truncate text-xs font-bold text-[#332b25]">{line.service}</div>
-                  <div className="font-mono text-[10px] uppercase text-[#a39990]">{line.category} · flat price / {line.unit}</div>
+                  <div className="font-mono text-[10px] uppercase text-[#a39990]">{line.category} · {line.unit === 'hour' ? 'hourly' : line.unit}</div>
                 </div>
                 <input data-testid={`input-quantity-${line.id}`} aria-label={`Quantity for ${line.service}`} type="number" min="0" step="0.25" value={line.qty} onChange={(event) => patchLine(line.id, 'qty', Number(event.target.value))} className="planner-input w-full rounded-sm px-1.5 py-1.5 text-right font-mono text-xs" />
-                <label className="flex items-center rounded-sm border border-[#cfc8bd] bg-white px-1.5 py-1.5 font-mono text-xs"><span className="text-[#a39990]">$</span><input data-testid={`input-rate-${line.id}`} aria-label={`Flat price for ${line.service}`} type="number" min="0" step="0.01" value={line.rate} onChange={(event) => patchLine(line.id, 'rate', Number(event.target.value))} className="w-full bg-transparent pl-1 outline-none" /></label>
+                <label className="flex items-center rounded-sm border border-[#cfc8bd] bg-white px-1.5 py-1.5 font-mono text-xs"><span className="text-[#a39990]">$</span><input data-testid={`input-rate-${line.id}`} aria-label={`${line.unit === 'hour' ? 'Hourly rate' : 'Unit price'} for ${line.service}`} type="number" min="0" step="0.01" value={line.rate} onChange={(event) => patchLine(line.id, 'rate', Number(event.target.value))} className="w-full bg-transparent pl-1 outline-none" /></label>
                 <button data-testid={`button-remove-line-${line.id}`} aria-label={`Remove ${line.service}`} type="button" onClick={() => removeLine(line.id)} className="text-[#a39990] transition-colors hover:text-[#b42318]"><Trash2 size={15} /></button>
               </div>
             ))}
@@ -1178,7 +1222,7 @@ function EstimateSummary({
   const overhead = overheadCents / 100;
   const total = (subtotalCents + overheadCents) / 100;
   const readinessCount = Object.values(draft.readiness).filter(Boolean).length;
-  const categoryTotals = (Object.keys(LIBRARY) as BidCategory[])
+  const categoryTotals = (Object.keys(SERVICE_TYPE_BY_CATEGORY) as BidCategory[])
     .filter((category) => category === 'Handyman' || category === 'Lawn Care' || category === 'Landscape' || draft.lines.some((line) => line.category === category))
     .map((category) => ({
     category,
@@ -1286,7 +1330,7 @@ export function ContractorPlanner({ userName, isOwner, onSignOut }: { userName?:
   const [draftDrawer, setDraftDrawer] = useState(false);
   const [toast, setToast] = useState('');
   const [settings, setSettings] = useState<PlannerSettings>(readPlannerSettings);
-  const [selectedCategory, setSelectedCategory] = useState<BidCategory>(() => readStorage('contractor-planner-category', 'Handyman'));
+  const [selectedCategory, setSelectedCategory] = useState<CatalogCategory>(() => readStorage('contractor-planner-category', 'Handyman'));
   const [draft, setDraft] = useState<BidDraft>(() => createBlankDraft(INITIAL_SETTINGS.defaultOverhead));
   const [managedEstimates, setManagedEstimates] = useState<ManagedEstimate[]>([]);
   const [estimateError, setEstimateError] = useState('');
