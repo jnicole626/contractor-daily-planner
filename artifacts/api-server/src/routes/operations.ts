@@ -186,6 +186,7 @@ const jobSchema = z.object({
   title: z.string().trim().min(1).max(180),
   description: nullableText,
   fixedPriceCents: z.number().int().positive().max(1_000_000_000).nullable().optional().default(null),
+  hourlyRateCents: z.number().int().positive().max(1_000_000_000).nullable().optional().default(null),
   currency: currencySchema.default("USD"),
   serviceDate: dateOnlySchema.nullable().optional().default(null),
   scheduledStart: z.string().datetime({ offset: true }).nullable().optional().default(null),
@@ -466,11 +467,14 @@ router.post("/jobs", async (req, res) => {
   try {
     await assertProperty(parsed.data.customerId, parsed.data.propertyId);
     const [customer] = await db.select().from(customers).where(eq(customers.id, parsed.data.customerId)).limit(1);
-    const useDefault = parsed.data.fixedPriceCents === null && parsed.data.currency === "USD";
+    if (parsed.data.fixedPriceCents !== null && parsed.data.hourlyRateCents !== null) {
+      return res.status(400).json({ error: "Choose a flat price or an hourly rate." });
+    }
+    const useDefault = parsed.data.fixedPriceCents === null && parsed.data.hourlyRateCents === null && parsed.data.currency === "USD";
     const [job] = await db.insert(jobs).values({
       ...parsed.data,
       fixedPriceCents: useDefault && customer?.billingRateType === "flat" ? customer.billingRateCents : parsed.data.fixedPriceCents,
-      hourlyRateCents: useDefault && customer?.billingRateType === "hourly" ? customer.billingRateCents : null, jobNumber: makeNumber("JOB"), description: parsed.data.description || null,
+      hourlyRateCents: useDefault && customer?.billingRateType === "hourly" ? customer.billingRateCents : parsed.data.hourlyRateCents, jobNumber: makeNumber("JOB"), description: parsed.data.description || null,
       assignedCrew: parsed.data.assignedCrew || null, dispatchNotes: parsed.data.dispatchNotes || null,
       internalNotes: parsed.data.internalNotes || null,
       scheduledStart: parsed.data.scheduledStart ? new Date(parsed.data.scheduledStart) : null,
