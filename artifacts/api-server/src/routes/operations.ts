@@ -20,6 +20,7 @@ import {
   servicePlans,
   teamMemberAvailability,
   teamMembers,
+  workdeskTimeEntries,
   type InvoiceLineItemRecord,
 } from "@workspace/db";
 
@@ -198,7 +199,10 @@ const jobSchema = z.object({
   if (value.scheduledStart && value.scheduledEnd && new Date(value.scheduledEnd) < new Date(value.scheduledStart)) ctx.addIssue({ code: "custom", path: ["scheduledEnd"], message: "The end must not precede the start." });
 });
 
+const customerRateSchema = z.union([z.object({ type: z.enum(["hourly", "flat"]), cents: z.number().int().positive().max(1_000_000_000) }), z.null()]);
+
 const customerSchema = z.object({
+  billingRate: customerRateSchema.optional(),
   name: z.string().trim().min(1).max(180),
   email: z.union([z.string().trim().email().max(254), z.literal("")]).optional().default(""),
   phone: z.string().trim().max(80).optional().default(""),
@@ -225,12 +229,12 @@ router.get("/customers", async (req, res) => {
     const rows = await db.select({ customer: customers, property: properties })
       .from(customers).leftJoin(properties, eq(properties.customerId, customers.id))
       .orderBy(customers.name, properties.label);
-    type CustomerRecord = { id: string; name: string; email: string | null; phone: string | null; properties: Array<{ id: string; label: string; addressLine1: string; addressLine2: string | null; city: string | null; region: string | null; postalCode: string | null; accessNotes: string | null }> };
+    type CustomerRecord = { id: string; name: string; email: string | null; phone: string | null; billingRateType: string | null; billingRateCents: number | null; properties: Array<{ id: string; label: string; addressLine1: string; addressLine2: string | null; city: string | null; region: string | null; postalCode: string | null; accessNotes: string | null }> };
     const byId = new Map<string, CustomerRecord>();
     for (const row of rows) {
       let customer = byId.get(row.customer.id);
       if (!customer) {
-        customer = { id: row.customer.id, name: row.customer.name, email: row.customer.email, phone: row.customer.phone, properties: [] };
+        customer = { id: row.customer.id, name: row.customer.name, email: row.customer.email, phone: row.customer.phone, billingRateType: row.customer.billingRateType, billingRateCents: row.customer.billingRateCents, properties: [] };
         byId.set(customer.id, customer);
       }
       if (row.property?.id) customer.properties.push({
@@ -252,6 +256,7 @@ router.post("/customers", async (req, res) => {
     const result = await db.transaction(async (tx) => {
       const [customer] = await tx.insert(customers).values({
         name: parsed.data.name, email: parsed.data.email || null, phone: parsed.data.phone || null, notes: parsed.data.notes || null,
+        billingRateType: parsed.data.billingRate?.type ?? null, billingRateCents: parsed.data.billingRate?.cents ?? null,
       }).returning();
       const [property] = await tx.insert(properties).values({
         customerId: customer.id, label: parsed.data.property.label || "Primary property",
@@ -268,6 +273,20 @@ router.post("/customers", async (req, res) => {
   } catch (error) {
     return handleError(req, res, error, "Could not create customer.");
   }
+});
+
+router.patch("/customers/:customerId/billing-rate", async (req, res) => {
+  const id = param(req, res, "customerId");
+  if (!id) return;
+  const parsed = customerRateSchema.safeParse(req.body?.billingRate);
+  if (!parsed.success) return fail(res, 400, "Enter a valid customer rate.");
+  try {
+    const [customer] = await db.update(customers).set({
+      billingRateType: parsed.data?.type ?? null, billingRateCents: parsed.data?.cents ?? null,
+    }).where(eq(customers.id, id)).returning();
+    if (!customer) return fail(res, 404, "Customer not found.");
+    return res.json({ customer });
+  } catch (error) { return handleError(req, res, error, "Could not save the customer rate."); }
 });
 
 router.get("/service-plans", async (req, res) => {
@@ -385,10 +404,60 @@ router.get("/jobs", async (req, res) => {
     const result = await db.select({ job: jobs, customerName: customers.name, propertyAddress: properties.addressLine1 })
       .from(jobs).innerJoin(customers, eq(customers.id, jobs.customerId)).innerJoin(properties, eq(properties.id, jobs.propertyId))
       .orderBy(jobs.serviceDate, jobs.scheduledStart, jobs.createdAt);
-    return res.json({ jobs: result });
+    const tracked = await db.select({ jobId: workdeskTimeEntries.jobId, minutes: sql<number>`sum(${workdeskTimeEntries.billableMinutes})`.mapWith(Number) }).from(workdeskTimeEntries).groupBy(workdeskTimeEntries.jobId);
+    const minutesByJob = new Map(tracked.map(({ jobId, minutes }) => [jobId, minutes]));
+    return res.json({ jobs: result.map((item) => {
+      const minutes = minutesByJob.get(item.job.id) ?? 0;
+      return { ...item, job: { ...item.job, billableMinutes: minutes, earnedCents: item.job.hourlyRateCents === null ? null : Math.round(minutes * item.job.hourlyRateCents / 60) } };
+    }) });
   } catch (error) {
     return handleError(req, res, error, "Could not load jobs.");
   }
+});
+
+const timeEntrySchema = z.object({
+  id: idSchema, jobId: idSchema, date: dateOnlySchema,
+  worker: z.string().trim().min(1).max(180), role: z.string().trim().max(120),
+  start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), end: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+  breakMinutes: z.number().int().min(0).max(1439), notes: z.string().max(10000),
+});
+
+router.get("/workdesk-time", async (req, res) => {
+  try { return res.json({ entries: await db.select().from(workdeskTimeEntries).orderBy(workdeskTimeEntries.entryDate) }); }
+  catch (error) { return handleError(req, res, error, "Could not load time entries."); }
+});
+
+router.post("/workdesk-time", async (req, res) => {
+  const parsed = timeEntrySchema.safeParse(req.body);
+  if (!parsed.success) return fail(res, 400, "Enter valid job, worker and timesheet details.");
+  const { date, ...details } = parsed.data;
+  const minutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+  const billableMinutes = minutes(details.end) - minutes(details.start) - details.breakMinutes;
+  if (billableMinutes <= 0) return fail(res, 400, "End time must be after start time plus the break.");
+  try {
+    await db.transaction(async (tx) => {
+      const [job] = await tx.select({ id: jobs.id, status: jobs.status }).from(jobs).where(eq(jobs.id, details.jobId)).for("update");
+      if (!job) throw new RouteError(404, "Job not found.");
+      if (!["approved", "scheduled", "in_progress"].includes(job.status)) throw new RouteError(409, "Time can only be added to an open job.");
+      await tx.insert(workdeskTimeEntries).values({ ...details, entryDate: date, billableMinutes }).onConflictDoNothing();
+    });
+    return res.status(201).json({ saved: true });
+  } catch (error) { return handleError(req, res, error, "Could not save time entry."); }
+});
+
+router.delete("/workdesk-time/:entryId", async (req, res) => {
+  const id = param(req, res, "entryId");
+  if (!id) return;
+  try {
+    await db.transaction(async (tx) => {
+      const [entry] = await tx.select({ jobId: workdeskTimeEntries.jobId }).from(workdeskTimeEntries).where(eq(workdeskTimeEntries.id, id));
+      if (!entry) return;
+      const [job] = await tx.select({ status: jobs.status }).from(jobs).where(eq(jobs.id, entry.jobId)).for("update");
+      if (!job || !["approved", "scheduled", "in_progress"].includes(job.status)) throw new RouteError(409, "Time on a completed job cannot be removed.");
+      await tx.delete(workdeskTimeEntries).where(eq(workdeskTimeEntries.id, id));
+    });
+    return res.json({ deleted: true });
+  } catch (error) { return handleError(req, res, error, "Could not remove time entry."); }
 });
 
 router.post("/jobs", async (req, res) => {
@@ -396,8 +465,12 @@ router.post("/jobs", async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: "Invalid job.", details: parsed.error.flatten() });
   try {
     await assertProperty(parsed.data.customerId, parsed.data.propertyId);
+    const [customer] = await db.select().from(customers).where(eq(customers.id, parsed.data.customerId)).limit(1);
+    const useDefault = parsed.data.fixedPriceCents === null && parsed.data.currency === "USD";
     const [job] = await db.insert(jobs).values({
-      ...parsed.data, jobNumber: makeNumber("JOB"), description: parsed.data.description || null,
+      ...parsed.data,
+      fixedPriceCents: useDefault && customer?.billingRateType === "flat" ? customer.billingRateCents : parsed.data.fixedPriceCents,
+      hourlyRateCents: useDefault && customer?.billingRateType === "hourly" ? customer.billingRateCents : null, jobNumber: makeNumber("JOB"), description: parsed.data.description || null,
       assignedCrew: parsed.data.assignedCrew || null, dispatchNotes: parsed.data.dispatchNotes || null,
       internalNotes: parsed.data.internalNotes || null,
       scheduledStart: parsed.data.scheduledStart ? new Date(parsed.data.scheduledStart) : null,
@@ -894,6 +967,13 @@ router.post("/jobs/:jobId/complete", async (req, res) => {
 
       let baseAmount = job.fixedPriceCents;
       let baseDescription = "Fixed job price";
+      if (job.hourlyRateCents !== null) {
+        const [tracked] = await tx.select({ minutes: sql<number>`coalesce(sum(${workdeskTimeEntries.billableMinutes}), 0)`.mapWith(Number) })
+          .from(workdeskTimeEntries).where(eq(workdeskTimeEntries.jobId, job.id));
+        if (!tracked?.minutes) throw new RouteError(409, "Log billable time before invoicing this hourly job.");
+        baseAmount = Math.round(tracked.minutes * job.hourlyRateCents / 60);
+        baseDescription = `Hourly work · ${Math.floor(tracked.minutes / 60)}h ${tracked.minutes % 60}m`;
+      }
       let invoiceCurrency = job.currency.trim();
       let source: InvoiceLineItemRecord["source"] = "job_fixed_price";
       if (baseAmount === null) {

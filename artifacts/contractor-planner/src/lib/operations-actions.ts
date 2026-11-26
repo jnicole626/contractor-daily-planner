@@ -9,11 +9,15 @@ export type CustomerProperty = {
   accessNotes: string | null;
 };
 
+export type BillingRate = { type: "hourly" | "flat"; cents: number };
+
 export type CustomerRecord = {
   id: string;
   name: string;
   email: string | null;
   phone: string | null;
+  billingRateType?: string | null;
+  billingRateCents?: number | null;
   properties: CustomerProperty[];
 };
 
@@ -46,6 +50,9 @@ export type JobRecord = {
   currency: string;
   completedAt: string | null;
   assignedCrew?: string | null;
+  hourlyRateCents?: number | null;
+  billableMinutes?: number;
+  earnedCents?: number | null;
 };
 
 export type JobListItem = {
@@ -128,6 +135,7 @@ export async function createCustomer(input: {
   name: string;
   email: string;
   phone: string;
+  billingRate?: BillingRate | null;
   property: { addressLine1: string; addressLine2: string; city: string; region: string; postalCode: string; accessNotes: string };
 }) {
   // The create route returns the new property beside the customer. Match the lookup shape.
@@ -218,4 +226,27 @@ export function saveEmployee(employee: Omit<Employee, 'id'>, id?: string) {
     method: id ? 'PATCH' : 'POST',
     body: JSON.stringify(employee),
   });
+}
+
+export function saveCustomerRate(id: string, billingRate: BillingRate | null) {
+  return request<{ customer: Omit<CustomerRecord, 'properties'> }>(`/api/customers/${encodeURIComponent(id)}/billing-rate`, {
+    method: 'PATCH', body: JSON.stringify({ billingRate }),
+  });
+}
+
+export type WorkdeskTimeEntry = {
+  id: string; jobId: string; entryDate: string; worker: string; role: string;
+  start: string; end: string; breakMinutes: number; billableMinutes: number; notes: string;
+};
+
+export function getWorkdeskTime() {
+  return request<{ entries: WorkdeskTimeEntry[] }>('/api/workdesk-time');
+}
+
+export function saveWorkdeskTime(entry: Omit<WorkdeskTimeEntry, 'entryDate' | 'billableMinutes'> & { date: string }) {
+  return request('/api/workdesk-time', { method: 'POST', body: JSON.stringify(entry) });
+}
+
+export function deleteWorkdeskTime(id: string) {
+  return request(`/api/workdesk-time/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
