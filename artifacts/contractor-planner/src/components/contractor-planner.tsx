@@ -43,7 +43,6 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { useAuth } from '@clerk/react';
 import { useEffect, useMemo, useState, type ChangeEvent, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import {
   createEstimateRevision,
@@ -57,7 +56,7 @@ import {
   type SavedEstimate,
   type EstimateVersionStatus,
 } from '@/lib/estimate-actions';
-import { createCustomer, createDirectJob, getCustomers, type CustomerRecord } from '@/lib/operations-actions';
+import { completeJobAndCreateInvoice, createCustomer, createDirectJob, deleteWorkdeskTime, getCustomers, getJobs, getWorkdeskTime, saveCustomerRate, saveWorkdeskTime, type CustomerRecord, type JobListItem } from '@/lib/operations-actions';
 import { EmployeeAssignment, EmployeesPanel, useEmployeeRoster } from './employees-panel';
 import { FinancialsPanel } from './financials-panel';
 import { JobSchedulePanel } from './job-schedule-panel';
@@ -93,7 +92,9 @@ type BidDraft = {
   contact: string;
   siteType: string;
   startDate: string;
-  crew: string;
+  workers: string;
+  days: string;
+  scheduleNotes: string;
   scope: string;
   siteNotes: string;
   clientNotes: string;
@@ -119,6 +120,8 @@ const COMPANY_EMAIL = 'solostoneservices@gmail.com';
 
 type TimesheetEntry = {
   id: string;
+  jobId?: string;
+  earnedCents?: number;
   date: string;
   job: string;
   worker: string;
@@ -253,7 +256,9 @@ const createBlankDraft = (overhead = 18): BidDraft => ({
   contact: '',
   siteType: 'Single-family home',
   startDate: '',
-  crew: '1 owner · 1 day',
+  workers: '1',
+  days: '1',
+  scheduleNotes: '',
   scope: '',
   siteNotes: '',
   clientNotes: '',
@@ -353,6 +358,8 @@ function categoryFromDescription(description: string, fallback: BidCategory) {
   return { category: fallback, service: description };
 }
 
+const CREW_PLAN_LINE = /^Crew plan: (\d+) workers?, (\d+) days?\s*$/m;
+
 function buildEstimatePayload(draft: BidDraft, requireEmail = false): FixedPriceEstimatePayload {
   const customerName = draft.client.trim();
   const customerEmail = draft.customerEmail.trim();
@@ -365,6 +372,12 @@ function buildEstimatePayload(draft: BidDraft, requireEmail = false): FixedPrice
   if (!propertyAddress) throw new Error('Add the service address before saving this estimate.');
   if (!jobTitle) throw new Error('Add a job or estimate name before saving this estimate.');
   if (!scopeSummary) throw new Error('Add a non-empty scope of work before saving this estimate.');
+
+  const workers = Number(draft.workers);
+  const days = Number(draft.days);
+  if (![workers, days].every((value) => Number.isSafeInteger(value) && value >= 1)) {
+    throw new Error('Enter a whole number of at least 1 for workers and days.');
+  }
 
   const pricedLines = draft.lines.filter((line) => line.qty > 0 && line.unit.trim() && line.service.trim());
   const unpricedAddOn = pricedLines.find((line) => line.category === 'Quoted Add-ons' && line.rate <= 0);
@@ -414,12 +427,13 @@ function buildEstimatePayload(draft: BidDraft, requireEmail = false): FixedPrice
     depositType: 'none',
     depositValue: null,
     paymentTerms: '',
-    scheduleTerms: '',
+    scheduleTerms: [`Crew plan: ${workers} ${workers === 1 ? 'worker' : 'workers'}, ${days} ${days === 1 ? 'day' : 'days'}`, draft.scheduleNotes].filter(Boolean).join('\n'),
     expirationDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
   };
 }
 
 function savedEstimateToDraft(saved: SavedEstimate, updatedAt = new Date().toISOString()): BidDraft {
+  const crewPlan = saved.draft.scheduleTerms?.match(CREW_PLAN_LINE);
   const overheadItem = saved.draft.lineItems.find((item) => item.id.startsWith('overhead-') || (item.category === 'other' && /^Overhead & margin \(([\d.]+)%\)$/.test(item.description)));
   const overheadMatch = overheadItem?.id.match(/^overhead-([\d.]+)$/) ?? overheadItem?.description.match(/^Overhead & margin \(([\d.]+)%\)$/);
   const fallbackCategory = CATEGORY_BY_SERVICE_TYPE[saved.draft.serviceType];
@@ -449,7 +463,9 @@ function savedEstimateToDraft(saved: SavedEstimate, updatedAt = new Date().toISO
     contact: '',
     siteType: 'Single-family home',
     startDate: '',
-    crew: '1 owner · 1 day',
+    workers: crewPlan?.[1] ?? '1',
+    days: crewPlan?.[2] ?? '1',
+    scheduleNotes: saved.draft.scheduleTerms?.replace(CREW_PLAN_LINE, '').trim() ?? '',
     scope: saved.draft.scopeSummary,
     siteNotes: saved.draft.accessNotes || saved.draft.assumptions || '',
     clientNotes: saved.draft.exclusions || '',
@@ -591,8 +607,8 @@ function timesheetCsv(entries: TimesheetEntry[], companyName: string) {
   return [
     ['Company', companyName],
     [],
-    ['Date', 'Job', 'Worker', 'Role', 'Start', 'End', 'Break minutes', 'Hours', 'Notes'],
-    ...entries.map((entry) => [entry.date, entry.job, entry.worker, entry.role, entry.start, entry.end, entry.breakMinutes, timesheetHours(entry), entry.notes]),
+    ['Date', 'Job', 'Worker', 'Role', 'Start', 'End', 'Break minutes', 'Hours', 'Earned', 'Notes'],
+    ...entries.map((entry) => [entry.date, entry.job, entry.worker, entry.role, entry.start, entry.end, entry.breakMinutes, timesheetHours(entry), entry.earnedCents === undefined ? '' : (entry.earnedCents / 100).toFixed(2), entry.notes]),
   ].map((row) => row.map(csvCell).join(',')).join('\n');
 }
 
@@ -770,8 +786,7 @@ function OpsCards({ items, prefix }: { items: { title: string; meta: string; sta
 
 type ChecklistNote = { id: string; text: string; checked: boolean };
 
-function ChecklistPanel() {
-  const { userId } = useAuth();
+function ChecklistPanel({ userId }: { userId?: string }) {
   const storageKey = `contractor-planner-checklist:${userId}`;
   const [notes, setNotes] = useState(() => readStorage<ChecklistNote[]>(storageKey, []));
   const [draft, setDraft] = useState('');
@@ -882,6 +897,35 @@ function OperationsShell({ eyebrow, title, description, children }: { eyebrow: s
   );
 }
 
+function CustomerRateForm({ customer, onSaved }: { customer: CustomerRecord; onSaved: (customer: CustomerRecord) => void }) {
+  const [type, setType] = useState(customer.billingRateType ?? '');
+  const [amount, setAmount] = useState(customer.billingRateCents == null ? '' : (customer.billingRateCents / 100).toFixed(2));
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState('');
+  const input = 'planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm';
+  return <form className="workbook-page rounded-md p-5" onSubmit={async (event) => {
+    event.preventDefault();
+    if (saving) return;
+    const cents = Math.round(Number(amount) * 100);
+    setSaving(true);
+    try {
+      const { customer: updated } = await saveCustomerRate(customer.id, type === 'flat' || type === 'hourly' ? { type, cents } : null);
+      onSaved({ ...customer, ...updated });
+      setMessage('Customer rate saved for future jobs.');
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Could not save the rate.'); }
+    finally { setSaving(false); }
+  }}>
+    <h2 className="font-display text-2xl font-bold">Customer billing rate</h2>
+    <p className="mt-2 text-sm">{customer.name}</p>
+    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+      <label>Rate type<select className={input} value={type} onChange={(event) => setType(event.target.value)}><option value="">No default</option><option value="hourly">Hourly</option><option value="flat">Flat per job</option></select></label>
+      {type && <label>{type === 'hourly' ? 'Rate per hour ($)' : 'Flat per job ($)'}<input className={input} type="number" min="0.01" max="10000000" step="0.01" required value={amount} onChange={(event) => setAmount(event.target.value)} /></label>}
+    </div>
+    <button className="action-primary mt-4" disabled={saving}>Save customer rate</button>
+    {message && <p role="status" className="mt-3 text-sm">{message}</p>}
+  </form>;
+}
+
 function ClientsPanel() {
   const [assignedCrew, setAssignedCrew] = useState('');
   const [customers, setCustomers] = useState<CustomerRecord[]>([]);
@@ -889,7 +933,7 @@ function ClientsPanel() {
   const [message, setMessage] = useState('');
   const [addingCustomer, setAddingCustomer] = useState(false);
   const [customer, setCustomer] = useState({ name: '', email: '', phone: '', address: '', city: 'Johnson City', region: 'TX', zip: '', accessNotes: '' });
-  const [job, setJob] = useState({ title: '', type: 'handyman' as 'handyman' | 'lawn_care' | 'landscaping' | 'construction', date: '', start: '08:00', end: '12:00', price: '', notes: '' });
+  const [job, setJob] = useState({ title: '', type: 'handyman' as 'handyman' | 'lawn_care' | 'landscaping' | 'construction', date: '', start: '08:00', end: '12:00', billingMethod: 'default' as 'default' | 'flat' | 'hourly', price: '', notes: '' });
   useEffect(() => { void getCustomers().then((result) => { setCustomers((current) => [...result.customers, ...current.filter((item) => !result.customers.some((saved) => saved.id === item.id))]); setSelectedCustomerId((current) => current || result.customers[0]?.id || ''); }).catch((error) => setMessage(error instanceof Error ? error.message : 'Could not load customers.')); }, []);
   const selected = customers.find((item) => item.id === selectedCustomerId);
   const addCustomer = async (event: React.FormEvent) => {
@@ -912,14 +956,18 @@ function ClientsPanel() {
       setAddingCustomer(false);
     }
   };
-  const scheduleJob = async (event: React.FormEvent) => { event.preventDefault(); const property = selected?.properties[0]; if (!selected || !property) { setMessage('Select a customer with a service address first.'); return; } try { const start = businessLocalToIso(job.date, job.start); const end = businessLocalToIso(job.date, job.end); const result = await createDirectJob({ customerId: selected.id, propertyId: property.id, serviceType: job.type, title: job.title, description: job.notes, fixedPriceCents: job.price ? Math.round(Number(job.price) * 100) : null, serviceDate: job.date, scheduledStart: start, scheduledEnd: end, assignedCrew, dispatchNotes: '', internalNotes: '', status: 'scheduled' }); setMessage(`${result.job.jobNumber} scheduled for ${selected.name}.`); setJob((current) => ({ ...current, title: '', price: '', notes: '' })); } catch (error) { setMessage(error instanceof Error ? error.message : 'Could not schedule job.'); } };
+  const scheduleJob = async (event: React.FormEvent) => { event.preventDefault(); const property = selected?.properties[0]; if (!selected || !property) { setMessage('Select a customer with a service address first.'); return; } const priceCents = job.billingMethod === 'default' ? null : Math.round(Number(job.price) * 100); if (priceCents !== null && (!Number.isFinite(priceCents) || priceCents < 1 || priceCents > 1_000_000_000)) { setMessage('Enter a price between $0.01 and $10,000,000.'); return; } try { const start = businessLocalToIso(job.date, job.start); const end = businessLocalToIso(job.date, job.end); const result = await createDirectJob({ customerId: selected.id, propertyId: property.id, serviceType: job.type, title: job.title, description: job.notes, fixedPriceCents: job.billingMethod === 'flat' ? priceCents : null, hourlyRateCents: job.billingMethod === 'hourly' ? priceCents : null, serviceDate: job.date, scheduledStart: start, scheduledEnd: end, assignedCrew, dispatchNotes: '', internalNotes: '', status: 'scheduled' }); setMessage(`${result.job.jobNumber} scheduled for ${selected.name}.`); setJob((current) => ({ ...current, title: '', billingMethod: 'default', price: '', notes: '' })); } catch (error) { setMessage(error instanceof Error ? error.message : 'Could not schedule job.'); } };
   const field = (label: string, value: string, onChange: (value: string) => void, type = 'text', required = false) => <label className="block"><span className="label-caps">{label}</span><input required={required} type={type} value={value} onChange={(event) => onChange(event.target.value)} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" /></label>;
-  return <main className="mx-auto max-w-[1600px] p-3 pb-16 md:p-7 md:pb-20"><div className="mb-5"><div className="label-caps text-[#64743b]">Customer care · direct entry</div><h1 className="mt-2 font-display text-4xl font-bold tracking-[-0.05em] text-[#29231f] md:text-6xl">Clients & jobs</h1><p className="mt-3 text-base text-[#786e66]">Add an existing customer and schedule work without creating an estimate.</p></div>{message && <div role="status" className="mb-5 rounded-sm border border-[#c9c0b5] bg-[#f7f2ea] px-4 py-3 text-sm text-[#5d5148]">{message}</div>}<div className="grid items-start gap-5 xl:grid-cols-2"><form onSubmit={addCustomer} className="workbook-page rounded-md p-5 md:p-7"><div className="label-caps text-[#64743b]">New customer</div><h2 className="mt-1 font-display text-2xl font-bold">Add client and address</h2><div className="mt-5 grid gap-3 sm:grid-cols-2">{field('Name', customer.name, (value) => setCustomer((current) => ({ ...current, name: value })), 'text', true)}{field('Email', customer.email, (value) => setCustomer((current) => ({ ...current, email: value })), 'email')}{field('Phone', customer.phone, (value) => setCustomer((current) => ({ ...current, phone: value })))}{field('Service address', customer.address, (value) => setCustomer((current) => ({ ...current, address: value })), 'text', true)}{field('City', customer.city, (value) => setCustomer((current) => ({ ...current, city: value })))}{field('State', customer.region, (value) => setCustomer((current) => ({ ...current, region: value })))}{field('ZIP', customer.zip, (value) => setCustomer((current) => ({ ...current, zip: value })))}</div><button type="submit" disabled={addingCustomer} className="action-primary mt-5">{addingCustomer ? 'Adding customer…' : 'Add customer'}</button></form><form onSubmit={scheduleJob} className="workbook-page rounded-md p-5 md:p-7"><div className="label-caps text-[#64743b]">Direct scheduling</div><h2 className="mt-1 font-display text-2xl font-bold">Schedule a job</h2><label className="mt-5 block"><span className="label-caps">Customer</span><select required value={selectedCustomerId} onChange={(event) => setSelectedCustomerId(event.target.value)} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm"><option value="">Select existing customer</option>{customers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><div className="mt-3 grid gap-3 sm:grid-cols-2">{field('Job title', job.title, (value) => setJob((current) => ({ ...current, title: value })), 'text', true)}{field('Date', job.date, (value) => setJob((current) => ({ ...current, date: value })), 'date', true)}{field('Start time', job.start, (value) => setJob((current) => ({ ...current, start: value })), 'time', true)}{field('End time', job.end, (value) => setJob((current) => ({ ...current, end: value })), 'time', true)}</div><label className="mt-3 block"><span className="label-caps">Service type</span><select value={job.type} onChange={(event) => setJob((current) => ({ ...current, type: event.target.value as typeof current.type }))} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm"><option value="handyman">Handyman</option><option value="lawn_care">Lawn care</option><option value="landscaping">Landscaping</option><option value="construction">Contract labor</option></select></label>{field('Flat price (optional)', job.price, (value) => setJob((current) => ({ ...current, price: value })), 'number')}<div className="mt-3"><EmployeeAssignment value={assignedCrew} onChange={setAssignedCrew} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" /></div><button type="submit" className="action-primary mt-5" disabled={!selected}>Schedule job</button>{selected && <p className="mt-3 text-xs text-[#786e66]">Address: {selected.properties[0]?.addressLine1 || 'No address on file'}</p>}</form></div></main>;
+  return <main className="mx-auto max-w-[1600px] p-3 pb-16 md:p-7 md:pb-20"><div className="mb-5"><div className="label-caps text-[#64743b]">Customer care · direct entry</div><h1 className="mt-2 font-display text-4xl font-bold tracking-[-0.05em] text-[#29231f] md:text-6xl">Clients & jobs</h1><p className="mt-3 text-base text-[#786e66]">Add an existing customer and schedule work without creating an estimate.</p></div>{message && <div role="status" className="mb-5 rounded-sm border border-[#c9c0b5] bg-[#f7f2ea] px-4 py-3 text-sm text-[#5d5148]">{message}</div>}<div className="grid items-start gap-5 xl:grid-cols-2"><form onSubmit={addCustomer} className="workbook-page rounded-md p-5 md:p-7"><div className="label-caps text-[#64743b]">New customer</div><h2 className="mt-1 font-display text-2xl font-bold">Add client and address</h2><div className="mt-5 grid gap-3 sm:grid-cols-2">{field('Name', customer.name, (value) => setCustomer((current) => ({ ...current, name: value })), 'text', true)}{field('Email', customer.email, (value) => setCustomer((current) => ({ ...current, email: value })), 'email')}{field('Phone', customer.phone, (value) => setCustomer((current) => ({ ...current, phone: value })))}{field('Service address', customer.address, (value) => setCustomer((current) => ({ ...current, address: value })), 'text', true)}{field('City', customer.city, (value) => setCustomer((current) => ({ ...current, city: value })))}{field('State', customer.region, (value) => setCustomer((current) => ({ ...current, region: value })))}{field('ZIP', customer.zip, (value) => setCustomer((current) => ({ ...current, zip: value })))}</div><button type="submit" disabled={addingCustomer} className="action-primary mt-5">{addingCustomer ? 'Adding customer…' : 'Add customer'}</button></form><form onSubmit={scheduleJob} className="workbook-page rounded-md p-5 md:p-7"><div className="label-caps text-[#64743b]">Direct scheduling</div><h2 className="mt-1 font-display text-2xl font-bold">Schedule a job</h2><label className="mt-5 block"><span className="label-caps">Customer</span><select required value={selectedCustomerId} onChange={(event) => setSelectedCustomerId(event.target.value)} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm"><option value="">Select existing customer</option>{customers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><div className="mt-3 grid gap-3 sm:grid-cols-2">{field('Job title', job.title, (value) => setJob((current) => ({ ...current, title: value })), 'text', true)}{field('Date', job.date, (value) => setJob((current) => ({ ...current, date: value })), 'date', true)}{field('Start time', job.start, (value) => setJob((current) => ({ ...current, start: value })), 'time', true)}{field('End time', job.end, (value) => setJob((current) => ({ ...current, end: value })), 'time', true)}</div><label className="mt-3 block"><span className="label-caps">Service type</span><select value={job.type} onChange={(event) => setJob((current) => ({ ...current, type: event.target.value as typeof current.type }))} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm"><option value="handyman">Handyman</option><option value="lawn_care">Lawn care</option><option value="landscaping">Landscaping</option><option value="construction">Contract labor</option></select></label><fieldset className="mt-3 grid gap-3 sm:grid-cols-2">
+          <legend className="label-caps">Job pricing</legend>
+          <label className="block"><span className="label-caps">Billing method</span><select value={job.billingMethod} onChange={(event) => setJob((current) => ({ ...current, billingMethod: event.target.value as typeof current.billingMethod }))} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm"><option value="default">Use saved customer rate, if any</option><option value="flat">Flat price</option><option value="hourly">Hourly rate</option></select></label>
+          {job.billingMethod !== 'default' && <label className="block"><span className="label-caps">{job.billingMethod === 'hourly' ? 'Hourly rate ($)' : 'Flat price ($)'}</span><input required type="number" min="0.01" max="10000000" step="0.01" value={job.price} onChange={(event) => setJob((current) => ({ ...current, price: event.target.value }))} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" /></label>}
+        </fieldset><div className="mt-3"><EmployeeAssignment value={assignedCrew} onChange={setAssignedCrew} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" /></div><button type="submit" className="action-primary mt-5" disabled={!selected}>Schedule job</button>{selected && <p className="mt-3 text-xs text-[#786e66]">Address: {selected.properties[0]?.addressLine1 || 'No address on file'}</p>}</form>{selected && <CustomerRateForm key={selected.id} customer={selected} onSaved={(updated) => setCustomers((current) => current.map((item) => item.id === updated.id ? updated : item))} />}</div></main>;
 }
 
-function OperationsPanel({ panel, companyName, logoSrc, approvedJobId }: { panel: PanelId; companyName: string; logoSrc?: string; approvedJobId?: string }) {
+function OperationsPanel({ panel, companyName, logoSrc, approvedJobId, checklistUserId }: { checklistUserId?: string; panel: PanelId; companyName: string; logoSrc?: string; approvedJobId?: string }) {
   if (panel === 'employees') return <EmployeesPanel />;
-  if (panel === 'compliance') return <ChecklistPanel />;
+  if (panel === 'compliance') return <ChecklistPanel userId={checklistUserId} />;
   if (panel === 'clients') return <ClientsPanel />;
   if (panel === 'appointments' || panel === 'site' || panel === 'morning') return <JobSchedulePanel key={panel} todayOnly={panel === 'morning'} initialJobId={approvedJobId} showCalendar={panel === 'appointments'} />;
   if (panel === 'financials') return <FinancialsPanel companyName={companyName} logoSrc={logoSrc} officePhone={COMPANY_OFFICE} cellPhone={COMPANY_CELL} email={COMPANY_EMAIL} />;
@@ -948,7 +996,7 @@ function OperationsPanel({ panel, companyName, logoSrc, approvedJobId }: { panel
   );
 }
 function TimesheetsPanel({
-  entries,
+  entries: localEntries,
   setEntries,
   jobs,
   companyName,
@@ -962,13 +1010,32 @@ function TimesheetsPanel({
   companyName: string;
   logoSrc?: string;
   onPrint: () => void;
-  onDownload: () => void;
+  onDownload: (entries: TimesheetEntry[]) => void;
 }) {
   const roster = useEmployeeRoster();
-  const jobOptions = jobs.length ? jobs : ['Unassigned'];
+  const [scheduledJobs, setScheduledJobs] = useState<JobListItem[]>([]);
+  const [serverEntries, setServerEntries] = useState<TimesheetEntry[]>([]);
+  const [jobId, setJobId] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [entryId, setEntryId] = useState(() => crypto.randomUUID());
+  const selectedJob = scheduledJobs.find(({ job }) => job.id === jobId)?.job;
+  const entries = [...serverEntries, ...localEntries];
+  async function refreshLedger() {
+    const [{ jobs: found }, { entries: time }] = await Promise.all([getJobs(), getWorkdeskTime()]);
+    const byId = new Map(found.map(({ job }) => [job.id, job]));
+    setScheduledJobs(found);
+    setServerEntries(time.map((entry) => {
+      const job = byId.get(entry.jobId);
+      return { ...entry, date: entry.entryDate, job: job ? `${job.jobNumber} · ${job.title}` : 'Job',
+        earnedCents: job?.hourlyRateCents == null ? undefined : Math.round(entry.billableMinutes * job.hourlyRateCents / 60) };
+    }));
+  }
+  useEffect(() => { void refreshLedger().catch((error: unknown) => setNotice(error instanceof Error ? error.message : 'Could not load job time.')); }, []);
+  const jobOptions = [...new Set([...jobs, ...entries.map((entry) => entry.job)])];
   const [form, setForm] = useState({
     date: new Date().toISOString().slice(0, 10),
-    job: jobOptions[0],
+    job: 'Unassigned',
     worker: '',
     role: 'Crew member',
     start: '07:00',
@@ -977,11 +1044,42 @@ function TimesheetsPanel({
     notes: '',
   });
   const updateForm = (key: keyof typeof form, value: string | number) => setForm((current) => ({ ...current, [key]: value }));
-  const addEntry = () => {
-    if (!form.worker.trim()) return;
-    const entry: TimesheetEntry = { ...form, id: `time-${Date.now()}` };
-    setEntries((current) => [entry, ...current]);
-    setForm((current) => ({ ...current, worker: '', notes: '' }));
+  const addEntry = async () => {
+    if (!form.worker.trim() || busy) return;
+    setBusy(true);
+    setNotice('');
+    try {
+      if (jobId) {
+        const { job: _legacyTitle, ...fields } = form;
+        await saveWorkdeskTime({ ...fields, id: entryId, jobId });
+        setEntryId(crypto.randomUUID());
+        setForm((current) => ({ ...current, worker: '', notes: '' }));
+        await refreshLedger();
+      } else {
+        setEntries((current) => [{ ...form, id: `time-${Date.now()}` }, ...current]);
+        setForm((current) => ({ ...current, worker: '', notes: '' }));
+      }
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not save time.'); }
+    finally { setBusy(false); }
+  };
+  const removeEntry = async (entry: TimesheetEntry) => {
+    if (busy) return;
+    if (!entry.jobId) { setEntries((current) => current.filter((item) => item.id !== entry.id)); return; }
+    setBusy(true);
+    try { await deleteWorkdeskTime(entry.id); await refreshLedger(); }
+    catch (error) { setNotice(error instanceof Error ? error.message : 'Could not remove time.'); }
+    finally { setBusy(false); }
+  };
+  const submitTimesheet = async () => {
+    if (!jobId || busy || !window.confirm('Submit logged time, complete this job, and create its draft invoice?')) return;
+    setBusy(true);
+    try {
+      const result = await completeJobAndCreateInvoice(jobId);
+      setNotice(`Draft invoice ${result.invoice.invoiceNumber} is ready in Money.`);
+      await refreshLedger();
+      setJobId('');
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not submit this timesheet.'); }
+    finally { setBusy(false); }
   };
   const totalHours = entries.reduce((sum, entry) => sum + timesheetHours(entry), 0);
   const hoursByJob = jobOptions.map((job) => ({ job, hours: entries.filter((entry) => entry.job === job).reduce((sum, entry) => sum + timesheetHours(entry), 0) })).filter((item) => item.hours > 0);
@@ -990,7 +1088,7 @@ function TimesheetsPanel({
     <main className="print-timesheets mx-auto max-w-[1600px] p-3 pb-16 md:p-7 md:pb-20">
       <div className="mb-5 flex flex-col justify-between gap-4 px-1 md:mb-7 md:flex-row md:items-end md:px-0">
         <div className="flex items-start gap-3">{logoSrc && <img src={logoSrc} alt={`${companyName} logo`} className="mt-1 max-h-16 w-16 object-contain" />}<div><div className="label-caps text-[#64743b]">Owner labor · field records</div><h1 className="mt-2 font-display text-4xl font-bold tracking-[-0.05em] text-[#29231f] md:text-6xl">Hours</h1><p className="mt-3 text-base text-[#786e66]">Track the field day by job so the office can price work and keep clean records.</p></div></div>
-        <div className="flex gap-2 print-hide"><button data-testid="button-print-timesheets" type="button" onClick={onPrint} className="action-secondary"><Printer size={15} /> Print timesheets</button><button data-testid="button-download-timesheets" type="button" onClick={onDownload} className="action-primary"><Download size={15} /> Download CSV</button></div>
+        <div className="flex gap-2 print-hide"><button data-testid="button-print-timesheets" type="button" onClick={onPrint} className="action-secondary"><Printer size={15} /> Print timesheets</button><button data-testid="button-download-timesheets" type="button" onClick={() => onDownload(entries)} className="action-primary"><Download size={15} /> Download CSV</button></div>
       </div>
       <div className="mb-5 grid gap-3 sm:grid-cols-3">
         <div className="workbook-paper rounded-sm p-4"><div className="label-caps">Total hours</div><div data-testid="text-timesheet-total-hours" className="mt-1 font-display text-3xl font-bold">{totalHours.toFixed(2)}</div></div>
@@ -1004,7 +1102,7 @@ function TimesheetsPanel({
             <table className="w-full min-w-[760px] text-left text-xs">
               <thead className="bg-[#e7e0d6] font-mono uppercase tracking-wider text-[#786e66]"><tr><th className="px-3 py-2">Date</th><th className="px-3 py-2">Job</th><th className="px-3 py-2">Worker / role</th><th className="px-3 py-2">Start</th><th className="px-3 py-2">End</th><th className="px-3 py-2">Break</th><th className="px-3 py-2 text-right">Hours</th><th className="px-3 py-2 print-hide"></th></tr></thead>
               <tbody className="divide-y divide-[#e1d9ce]">
-                {entries.map((entry) => <tr data-testid={`row-timesheet-${entry.id}`} key={entry.id} className="text-[#41372f]"><td className="px-3 py-2.5 whitespace-nowrap">{entry.date}</td><td className="max-w-[180px] px-3 py-2.5 font-medium">{entry.job}</td><td className="px-3 py-2.5"><strong>{entry.worker}</strong><span className="block font-mono text-[10px] text-[#8a7e73]">{entry.role}</span></td><td className="px-3 py-2.5 font-mono">{entry.start}</td><td className="px-3 py-2.5 font-mono">{entry.end}</td><td className="px-3 py-2.5 font-mono">{entry.breakMinutes}m</td><td className="px-3 py-2.5 text-right font-mono font-bold">{timesheetHours(entry).toFixed(2)}</td><td className="px-3 py-2.5 text-right print-hide"><button data-testid={`button-delete-timesheet-${entry.id}`} type="button" onClick={() => setEntries((current) => current.filter((item) => item.id !== entry.id))} className="text-[#a39990] hover:text-[#b42318]"><X size={15} /></button></td></tr>)}
+                {entries.map((entry) => <tr data-testid={`row-timesheet-${entry.id}`} key={entry.id} className="text-[#41372f]"><td className="px-3 py-2.5 whitespace-nowrap">{entry.date}</td><td className="max-w-[180px] px-3 py-2.5 font-medium">{entry.job}</td><td className="px-3 py-2.5"><strong>{entry.worker}</strong><span className="block font-mono text-[10px] text-[#8a7e73]">{entry.role}</span></td><td className="px-3 py-2.5 font-mono">{entry.start}</td><td className="px-3 py-2.5 font-mono">{entry.end}</td><td className="px-3 py-2.5 font-mono">{entry.breakMinutes}m</td><td className="px-3 py-2.5 text-right font-mono font-bold">{timesheetHours(entry).toFixed(2)}{entry.earnedCents !== undefined && <span className="block">{money(entry.earnedCents / 100)}</span>}</td><td className="px-3 py-2.5 text-right print-hide"><button data-testid={`button-delete-timesheet-${entry.id}`} type="button" disabled={busy} onClick={() => void removeEntry(entry)} className="text-[#a39990] hover:text-[#b42318]"><X size={15} /></button></td></tr>)}
                 {entries.length === 0 && <tr><td colSpan={8} className="px-3 py-8 text-center text-sm text-[#786e66]">No hours logged yet. Add the first crew entry beside this ledger.</td></tr>}
               </tbody>
             </table>
@@ -1015,12 +1113,18 @@ function TimesheetsPanel({
           <div className="mb-4 flex items-center gap-2 border-b-[3px] border-[#332b25] pb-1 text-[#64743b]"><Plus size={18} strokeWidth={2.5} /><h2 className="font-display text-[15px] font-bold uppercase tracking-[0.17em]">Add time</h2></div>
           <div className="space-y-3">
             <label className="block"><span className="label-caps">Date</span><input data-testid="input-timesheet-date" type="date" value={form.date} onChange={(event) => updateForm('date', event.target.value)} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" /></label>
-            <label className="block"><span className="label-caps">Job</span><select data-testid="select-timesheet-job" value={form.job} onChange={(event) => updateForm('job', event.target.value)} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm">{jobOptions.map((job) => <option key={job}>{job}</option>)}</select></label>
+            <label className="block"><span className="label-caps">Job</span><select data-testid="select-timesheet-job" value={jobId} onChange={(event) => setJobId(event.target.value)} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm">
+              <option value="">Unassigned time</option>
+              {scheduledJobs.filter(({ job }) => ['approved', 'scheduled', 'in_progress'].includes(job.status)).map(({ job, customerName }) => <option key={job.id} value={job.id}>{job.jobNumber} · {job.title} · {customerName}</option>)}
+            </select></label>
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-1"><label className="block"><span className="label-caps">Worker</span><input data-testid="input-timesheet-worker" list="timesheet-workers" value={form.worker} onChange={(event) => updateForm('worker', event.target.value)} placeholder="Crew member name" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" /><datalist id="timesheet-workers">{roster.data?.teamMembers.filter((employee) => employee.status === 'active').map((employee) => <option key={employee.id} value={employee.name}>{employee.role}</option>)}</datalist></label><label className="block"><span className="label-caps">Role / trade</span><input data-testid="input-timesheet-role" value={form.role} onChange={(event) => updateForm('role', event.target.value)} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" /></label></div>
             <div className="grid grid-cols-2 gap-3"><label className="block"><span className="label-caps">Start</span><input data-testid="input-timesheet-start" type="time" value={form.start} onChange={(event) => updateForm('start', event.target.value)} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" /></label><label className="block"><span className="label-caps">End</span><input data-testid="input-timesheet-end" type="time" value={form.end} onChange={(event) => updateForm('end', event.target.value)} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" /></label></div>
             <label className="block"><span className="label-caps">Unpaid break · minutes</span><input data-testid="input-timesheet-break" type="number" min="0" step="15" value={form.breakMinutes} onChange={(event) => updateForm('breakMinutes', Number(event.target.value))} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" /></label>
             <label className="block"><span className="label-caps">Notes</span><textarea data-testid="textarea-timesheet-notes" rows={3} value={form.notes} onChange={(event) => updateForm('notes', event.target.value)} placeholder="Work completed, travel, or exceptions..." className="planner-input mt-1 w-full resize-none rounded-sm px-2.5 py-2 text-sm" /></label>
-            <button data-testid="button-add-timesheet" type="button" onClick={addEntry} className="action-primary w-full"><Plus size={16} /> Add entry</button>
+            <button data-testid="button-add-timesheet" type="button" onClick={() => void addEntry()} disabled={busy} className="action-primary w-full"><Plus size={16} /> Add entry</button>
+            {selectedJob?.hourlyRateCents != null && <p className="text-sm">{money(selectedJob.hourlyRateCents / 100)}/hr · {money((selectedJob.earnedCents ?? 0) / 100)} logged</p>}
+            {selectedJob && (selectedJob.hourlyRateCents != null || selectedJob.fixedPriceCents != null) && <button type="button" disabled={busy || !serverEntries.some((entry) => entry.jobId === jobId)} onClick={() => void submitTimesheet()} className="action-secondary w-full">Submit timesheet &amp; create invoice</button>}
+            {notice && <p role="status" className="text-sm">{notice}</p>}
             {!form.worker.trim() && <p className="font-mono text-[10px] uppercase tracking-wider text-[#a32e29]">Worker name is required.</p>}
           </div>
         </div>
@@ -1091,8 +1195,11 @@ function BidBuilder({
           <TextField label="Access / site conditions" value={draft.siteNotes} onChange={(value) => update('siteNotes', value)} placeholder="Gate code, pets, slope, irrigation, parking, disposal…" />
         </div>
         <div className="mt-3 rounded-sm border border-[#d3cbc0] bg-[#e9e3d9]/70 p-3">
-          <SelectField label="Crew plan" value={draft.crew} onChange={(value) => update('crew', value)} options={['1 tech · 1 day', '2 techs · 1 day', '2 techs · 2 days', 'Landscape crew · 3 days', 'Helper / vendor allowance']} />
-          <p className="mt-2 flex items-center gap-2 font-mono text-[10px] uppercase tracking-wide text-[#8a7e73]"><Users size={13} /> Adjust quantities after the site walk.</p>
+          <div className="mb-2 flex items-center gap-2"><Users size={14} /><span className="label-caps">Crew plan</span></div>
+          <div className="grid grid-cols-2 gap-3">
+            <label><span className="label-caps">Workers</span><input type="number" inputMode="numeric" min="1" step="1" value={draft.workers} onChange={(event) => update('workers', event.target.value)} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" /></label>
+            <label><span className="label-caps">Days</span><input type="number" inputMode="numeric" min="1" step="1" value={draft.days} onChange={(event) => update('days', event.target.value)} className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" /></label>
+          </div>
         </div>
 
         <SectionRule title="Service Library" icon={Wrench} />
@@ -1327,7 +1434,7 @@ function DraftDrawer({
   );
 }
 
-export function ContractorPlanner({ userName, isOwner, onSignOut }: { userName?: string; isOwner?: boolean; onSignOut?: () => void }) {
+export function ContractorPlanner({ userName, isOwner, onSignOut, checklistUserId }: { checklistUserId?: string; userName?: string; isOwner?: boolean; onSignOut?: () => void }) {
   const [activePanel, setActivePanel] = useState<PanelId>('bid');
   const [approvedJobId, setApprovedJobId] = useState<string>();
   const [mobileNav, setMobileNav] = useState(false);
@@ -1481,7 +1588,7 @@ export function ContractorPlanner({ userName, isOwner, onSignOut }: { userName?:
   const printDocument = (target: 'estimate' | 'timesheets' | 'page') => { document.body.dataset.printTarget = target; window.print(); window.setTimeout(() => { delete document.body.dataset.printTarget; }, 500); };
   const downloadEstimate = async () => { const html = await inlineLogoForDownload(estimateHtml(draft, settings), settings.logoDataUrl); downloadText(`${safeFileName(draft.jobName)}-estimate.html`, html, 'text/html'); setToast('Estimate download started'); };
   const downloadAgreement = async () => { const html = await inlineLogoForDownload(serviceAgreementHtml(draft, settings), settings.logoDataUrl); downloadText(`${safeFileName(draft.jobName || 'service')}-agreement.html`, html, 'text/html'); setToast('Service agreement download started'); };
-  const downloadTimesheets = () => { downloadText(`${safeFileName(settings.companyName)}-timesheets.csv`, timesheetCsv(timesheets, settings.companyName), 'text/csv;charset=utf-8'); setToast('Timesheet CSV download started'); };
+  const downloadTimesheets = (entries: TimesheetEntry[]) => { downloadText(`${safeFileName(settings.companyName)}-timesheets.csv`, timesheetCsv(entries, settings.companyName), 'text/csv;charset=utf-8'); setToast('Timesheet CSV download started'); };
   const handleLogoUpload = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
@@ -1498,7 +1605,7 @@ export function ContractorPlanner({ userName, isOwner, onSignOut }: { userName?:
       <header className="sticky top-0 z-40 border-b-4 border-[#64743b] bg-[#29231f] text-[#f4eee5] shadow-xl"><div className="mx-auto max-w-[1600px] px-3 sm:px-4 md:px-8"><div className="flex items-center justify-between gap-3 py-3.5"><div className="flex min-w-0 items-center gap-3"><div className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-sm bg-[#171914] p-1">{settings.logoDataUrl ? <img src={settings.logoDataUrl} alt="" className="size-full object-contain" /> : <HardHat size={23} />}</div><div className="min-w-0"><div className="max-w-[190px] truncate font-display text-[13px] font-bold uppercase tracking-[0.04em] leading-none sm:max-w-none sm:text-base sm:tracking-[0.1em] md:text-xl md:tracking-[0.12em]">{settings.companyName}</div><div className="mt-1 hidden items-center gap-2 font-mono text-[9px] uppercase tracking-wider text-[#b9afa2] sm:flex"><span>Field Work Workdesk</span></div></div></div><div className="flex shrink-0 items-center gap-1.5 md:gap-2.5"><div className="hidden text-right lg:block"><div className="text-xs font-bold">{userName || 'This week'}</div><div className="font-mono text-[10px] text-[#b9afa2]">{userName ? (isOwner ? 'OWNER' : 'STAFF') : 'OFFICE + FIELD'}</div></div>{onSignOut && <button data-testid="button-sign-out" type="button" onClick={onSignOut} className="icon-button-dark" aria-label="Sign out" title="Sign out"><span className="text-xs">Sign out</span></button>}<button data-testid="button-print-page" type="button" onClick={() => printDocument('page')} className="icon-button-dark" aria-label="Print current page" title="Print current page"><Printer size={17} /></button><button data-testid="button-settings" type="button" onClick={() => setSettingsOpen((open) => !open)} className="icon-button-dark" aria-label="Open settings"><Settings2 size={18} /></button><button data-testid="button-mobile-menu" type="button" onClick={() => setMobileNav((open) => !open)} className="icon-button-dark md:hidden" aria-label="Toggle navigation">{mobileNav ? <PanelLeftClose size={20} /> : <Menu size={20} />}</button></div></div><nav className={`${mobileNav ? 'flex' : 'hidden'} planner-scrollbar -mx-1 min-w-0 gap-1 overflow-x-auto pb-0 md:flex`}>{TABS.map((tab) => { const Icon = tab.icon; return <button data-testid={`button-tab-${tab.id}`} type="button" key={tab.id} onClick={() => { setActivePanel(tab.id); setMobileNav(false); }} className={`flex shrink-0 items-center gap-1.5 rounded-t-md border-x-2 border-t-2 px-2.5 py-2.5 text-[11px] font-bold tracking-wide transition-colors sm:gap-2 sm:px-3 sm:text-xs lg:px-3.5 ${activePanel === tab.id ? 'border-[#29231f] bg-[#f4eee5] text-[#29231f]' : 'border-transparent bg-[#39322c] text-[#b9afa2] hover:bg-[#494037] hover:text-[#f4eee5]'}`}><Icon size={15} className={activePanel === tab.id ? 'text-[#64743b]' : ''} />{tab.label}</button>; })}</nav></div></header>
 
       {estimateError && <div data-testid="status-estimate-server-error" role="alert" className="mx-auto mt-3 w-[min(1544px,calc(100%-1.5rem))] rounded-sm border border-[#e4c98b] bg-[#fff8e7] px-4 py-3 text-sm text-[#6f4d0b]"><strong>Estimate sync needs attention.</strong> {estimateError} Saved estimates will be available once the app server can reach Field Command.</div>}
-      {activePanel === 'bid' ? <main className="print-estimate mx-auto flex w-full max-w-[1600px] justify-center p-3 pb-16 md:p-7 md:pb-20"><div className="grid w-full grid-cols-1 items-start gap-2 rounded-xl bg-[#29231f] p-2 shadow-2xl ring-1 ring-[#1f1b18] md:p-3 xl:grid-cols-2 xl:gap-3"><BidBuilder draft={draft} setDraft={setDraft} selectedCategory={selectedCategory} setSelectedCategory={setSelectedCategory} /><EstimateSummary draft={draft} settings={settings} setDraft={setDraft} onSave={() => void saveDraft()} onEmail={() => void emailEstimate()} onPrintEstimate={() => printDocument('estimate')} onDownloadEstimate={() => void downloadEstimate()} onDownloadAgreement={() => void downloadAgreement()} onOpenDrafts={() => setDraftDrawer(true)} isSaving={isSavingEstimate} isSending={isSendingEstimate} /></div></main> : activePanel === 'timesheets' ? <TimesheetsPanel entries={timesheets} setEntries={setTimesheets} jobs={jobs} companyName={settings.companyName} logoSrc={settings.logoDataUrl} onPrint={() => printDocument('timesheets')} onDownload={downloadTimesheets} /> : <OperationsPanel approvedJobId={approvedJobId} panel={activePanel} companyName={settings.companyName} logoSrc={settings.logoDataUrl} />}
+      {activePanel === 'bid' ? <main className="print-estimate mx-auto flex w-full max-w-[1600px] justify-center p-3 pb-16 md:p-7 md:pb-20"><div className="grid w-full grid-cols-1 items-start gap-2 rounded-xl bg-[#29231f] p-2 shadow-2xl ring-1 ring-[#1f1b18] md:p-3 xl:grid-cols-2 xl:gap-3"><BidBuilder draft={draft} setDraft={setDraft} selectedCategory={selectedCategory} setSelectedCategory={setSelectedCategory} /><EstimateSummary draft={draft} settings={settings} setDraft={setDraft} onSave={() => void saveDraft()} onEmail={() => void emailEstimate()} onPrintEstimate={() => printDocument('estimate')} onDownloadEstimate={() => void downloadEstimate()} onDownloadAgreement={() => void downloadAgreement()} onOpenDrafts={() => setDraftDrawer(true)} isSaving={isSavingEstimate} isSending={isSendingEstimate} /></div></main> : activePanel === 'timesheets' ? <TimesheetsPanel entries={timesheets} setEntries={setTimesheets} jobs={jobs} companyName={settings.companyName} logoSrc={settings.logoDataUrl} onPrint={() => printDocument('timesheets')} onDownload={downloadTimesheets} /> : <OperationsPanel checklistUserId={checklistUserId} approvedJobId={approvedJobId} panel={activePanel} companyName={settings.companyName} logoSrc={settings.logoDataUrl} />}
       {activePanel === 'bid' && <div className="customer-estimate-only" dangerouslySetInnerHTML={{ __html: estimateDocumentMarkup(draft, settings) }} />}
 
       {settingsOpen && <div className="fixed right-4 top-[74px] z-50 max-h-[calc(100dvh-90px)] w-[min(340px,calc(100vw-2rem))] overflow-y-auto rounded-sm border border-[#554a40] bg-[#f4eee5] p-4 shadow-2xl"><div className="flex items-center justify-between"><div><div className="label-caps text-[#64743b]">Personalization</div><h2 className="font-display text-lg font-bold">Desk details</h2></div><button data-testid="button-close-settings" type="button" onClick={() => setSettingsOpen(false)} className="icon-button"><X size={16} /></button></div><label className="mt-4 block"><span className="label-caps">Company name</span><input data-testid="input-company-name" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.companyName} onChange={(event) => setSettings((current) => ({ ...current, companyName: event.target.value }))} /></label><label className="mt-3 block"><span className="label-caps">Estimator initials</span><input data-testid="input-estimator-name" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.estimatorName} onChange={(event) => setSettings((current) => ({ ...current, estimatorName: event.target.value }))} /></label><label className="mt-3 block"><span className="label-caps">Default overhead</span><select data-testid="select-default-overhead" className="planner-input mt-1 w-full rounded-sm px-2.5 py-2 text-sm" value={settings.defaultOverhead} onChange={(event) => setSettings((current) => ({ ...current, defaultOverhead: Number(event.target.value) }))}>{[10, 15, 18, 22, 25].map((value) => <option key={value} value={value}>{value}%</option>)}</select></label><div className="mt-4 border-t border-[#d3cbc0] pt-3"><span className="label-caps">Company logo</span><div className="mt-2 flex items-center gap-3">{settings.logoDataUrl ? <img src={settings.logoDataUrl} alt="Current company logo" className="size-12 rounded-sm border border-[#d3cbc0] bg-white object-contain p-1" /> : <div className="flex size-12 items-center justify-center rounded-sm border border-dashed border-[#b9afa2] text-[#a39990]"><Plus size={18} /></div>}<label className="action-secondary flex-1 cursor-pointer justify-center"><Upload size={14} /> {settings.logoDataUrl ? 'Replace logo' : 'Add logo'}<input data-testid="input-company-logo" type="file" accept="image/png,image/jpeg,image/svg+xml,image/webp" onChange={handleLogoUpload} className="sr-only" /></label></div>{settings.logoDataUrl && <button data-testid="button-remove-logo" type="button" onClick={() => setSettings((current) => ({ ...current, logoDataUrl: '' }))} className="mt-2 text-xs font-bold text-[#a32e29] hover:underline">Remove logo</button>}</div>{isOwner && <StaffInvitationForm />}<div className="mt-4 border-t border-[#d3cbc0] pt-3 font-mono text-[10px] uppercase tracking-wider text-[#8e8176]">Personalization saved locally in this browser</div></div>}

@@ -1,5 +1,6 @@
 import { clerkClient, getAuth } from "@clerk/express";
 import type { RequestHandler } from "express";
+import { privateOwner, usePrivateAuth } from "./privateAuth";
 
 export type StaffRole = "owner" | "staff";
 
@@ -8,6 +9,15 @@ export const requireStaffAccess: RequestHandler = async (
   res,
   next,
 ): Promise<void> => {
+  if (usePrivateAuth()) {
+    if (!privateOwner(req)) {
+      res.status(401).json({ error: "Sign in to the private Workdesk." });
+      return;
+    }
+    res.locals.staffRole = "owner";
+    next();
+    return;
+  }
   const { userId } = getAuth(req);
   if (!userId) {
     res.status(401).json({ error: "Sign in with an invited staff account." });
