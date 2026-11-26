@@ -145,9 +145,9 @@ export function FinancialsPanel({ companyName, logoSrc, officePhone, cellPhone, 
     estimates.filter((estimate) => estimate.versionStatus === 'accepted').map((estimate) => [estimate.jobId, estimate]),
   ), [estimates]);
   const invoiceCandidates = useMemo(() => jobs.filter(({ job }) =>
-    ['scheduled', 'in_progress'].includes(job.status)
+    ['approved', 'scheduled', 'in_progress'].includes(job.status)
       && !invoiceJobIds.has(job.id)
-      && (job.fixedPriceCents !== null || acceptedEstimateByJob.has(job.id)),
+      && (job.fixedPriceCents !== null || (job.earnedCents ?? 0) > 0 || acceptedEstimateByJob.has(job.id)),
   ), [jobs, invoiceJobIds, acceptedEstimateByJob]);
   const selectedInvoice = invoices.find((item) => item.invoice.id === selectedInvoiceId) ?? null;
   const { openBalances, collectedByCurrency } = useMemo(() => {
@@ -182,9 +182,9 @@ export function FinancialsPanel({ companyName, logoSrc, officePhone, cellPhone, 
 
   const createInvoice = async (candidate: JobListItem) => {
     const estimate = acceptedEstimateByJob.get(candidate.job.id);
-    const expectedCents = candidate.job.fixedPriceCents ?? estimate?.totalCents ?? 0;
+    const expectedCents = candidate.job.fixedPriceCents ?? candidate.job.earnedCents ?? estimate?.totalCents ?? 0;
     const confirmed = window.confirm(
-      `Mark ${candidate.job.jobNumber} (${candidate.job.title}) complete and create a draft invoice using the base fixed price of ${currencyText(expectedCents, candidate.job.currency || estimate?.currency || 'USD')}? This updates the job status. Any accepted change orders will be added automatically and may increase the final invoice amount.`,
+      `Mark ${candidate.job.jobNumber} (${candidate.job.title}) complete and create a draft invoice using the billable amount of ${currencyText(expectedCents, candidate.job.currency || estimate?.currency || 'USD')}? This updates the job status. Any accepted change orders will be added automatically and may increase the final invoice amount.`,
     );
     if (!confirmed) return;
     setBusy(candidate.job.id);
@@ -275,12 +275,23 @@ export function FinancialsPanel({ companyName, logoSrc, officePhone, cellPhone, 
             <div>
               <div className="label-caps text-[#64743b]">Money · server-backed records</div>
               <h1 className="mt-2 font-display text-4xl font-bold tracking-[-0.05em] text-[#29231f] md:text-6xl">Invoices & payments</h1>
-              <p className="mt-3 max-w-2xl text-base text-[#786e66]">Create draft invoices from finished fixed-price work, issue them, and record customer payments against the remaining balance.</p>
+              <p className="mt-3 max-w-2xl text-base text-[#786e66]">Create draft invoices from finished work, issue them, and record customer payments against the remaining balance.</p>
             </div>
           </div>
           <button data-testid="button-refresh-invoices" type="button" onClick={() => void refresh()} disabled={refreshing || loading} className="action-secondary print-hide"><RefreshCw size={15} className={refreshing ? 'animate-spin' : ''} /> Refresh</button>
         </div>
 
+        {jobs.some(({ job }) => job.hourlyRateCents != null || job.fixedPriceCents !== null) && <section className="workbook-page mb-4 rounded-md p-4">
+          <h2 className="font-display text-xl font-bold">Job earnings</h2>
+          <ul className="mt-2 divide-y divide-[#d3cbc0]">
+            {jobs.filter(({ job }) => job.status !== 'cancelled' && (job.hourlyRateCents != null || job.fixedPriceCents !== null)).map(({ job, customerName }) => (
+              <li key={job.id} className="flex flex-wrap justify-between gap-2 py-2 text-sm">
+                <span>{job.jobNumber} · {customerName} · {job.title}</span>
+                <span>{job.hourlyRateCents != null ? `${((job.billableMinutes ?? 0) / 60).toFixed(2)} hrs · ${currencyText(job.earnedCents ?? 0, job.currency)} logged` : `${currencyText(job.fixedPriceCents ?? 0, job.currency)} flat`}</span>
+              </li>
+            ))}
+          </ul>
+        </section>}
         {error && <div data-testid="status-invoices-error" role="alert" className="mb-5 flex gap-2 rounded-sm border border-[#e6b9b4] bg-[#fdf0ee] px-4 py-3 text-sm text-[#a32e29]"><AlertCircle size={17} className="mt-0.5 shrink-0" />{error}</div>}
         {notice && <div data-testid="status-invoices-notice" role="status" className="mb-5 flex gap-2 rounded-sm border border-[#a9c7af] bg-[#edf5ef] px-4 py-3 text-sm text-[#326047]"><CheckCircle2 size={17} className="mt-0.5 shrink-0" />{notice}</div>}
 
@@ -299,7 +310,7 @@ export function FinancialsPanel({ companyName, logoSrc, officePhone, cellPhone, 
                 : invoiceCandidates.length === 0 ? <div data-testid="empty-invoice-candidates" className="rounded-sm border border-dashed border-[#b9afa2] bg-white/40 p-5 text-center text-sm text-[#786e66]">No billable active jobs are ready. Approve an estimate or add a fixed price to a scheduled job first.</div>
                   : <div className="space-y-2">{invoiceCandidates.map((candidate) => {
                     const estimate = acceptedEstimateByJob.get(candidate.job.id);
-                    const amountCents = candidate.job.fixedPriceCents ?? estimate?.totalCents ?? 0;
+                    const amountCents = candidate.job.fixedPriceCents ?? candidate.job.earnedCents ?? estimate?.totalCents ?? 0;
                     const currency = candidate.job.fixedPriceCents !== null ? candidate.job.currency : estimate?.currency ?? candidate.job.currency;
                     return <div data-testid={`card-invoice-candidate-${candidate.job.id}`} key={candidate.job.id} className="flex flex-col justify-between gap-3 rounded-sm border border-[#d3cbc0] bg-white/70 p-3 sm:flex-row sm:items-center">
                       <div className="min-w-0"><div className="font-display text-base font-bold text-[#29231f]">{candidate.job.title}</div><div className="mt-1 text-sm text-[#786e66]">{candidate.customerName} · {candidate.job.jobNumber}</div><div className="mt-1 text-xs text-[#8a7e73]">{candidate.propertyAddress} · {candidate.job.status.replaceAll('_', ' ')}</div></div>

@@ -9,11 +9,15 @@ export type CustomerProperty = {
   accessNotes: string | null;
 };
 
+export type BillingRate = { type: "hourly" | "flat"; cents: number };
+
 export type CustomerRecord = {
   id: string;
   name: string;
   email: string | null;
   phone: string | null;
+  billingRateType?: string | null;
+  billingRateCents?: number | null;
   properties: CustomerProperty[];
 };
 
@@ -24,6 +28,7 @@ export type DirectJobInput = {
   title: string;
   description: string;
   fixedPriceCents: number | null;
+  hourlyRateCents?: number | null;
   serviceDate: string;
   scheduledStart: string;
   scheduledEnd: string;
@@ -45,6 +50,10 @@ export type JobRecord = {
   fixedPriceCents: number | null;
   currency: string;
   completedAt: string | null;
+  assignedCrew?: string | null;
+  hourlyRateCents?: number | null;
+  billableMinutes?: number;
+  earnedCents?: number | null;
 };
 
 export type JobListItem = {
@@ -127,6 +136,7 @@ export async function createCustomer(input: {
   name: string;
   email: string;
   phone: string;
+  billingRate?: BillingRate | null;
   property: { addressLine1: string; addressLine2: string; city: string; region: string; postalCode: string; accessNotes: string };
 }) {
   // The create route returns the new property beside the customer. Match the lookup shape.
@@ -141,14 +151,18 @@ export function createDirectJob(input: DirectJobInput) {
   return request<{ job: { id: string; jobNumber: string; title: string } }>('/api/jobs', { method: 'POST', body: JSON.stringify(input) });
 }
 
-export function scheduleApprovedJob(jobId: string, scheduledStart: string, scheduledEnd: string) {
-  return request<{ job: JobRecord }>(`/api/jobs/${encodeURIComponent(jobId)}/schedule`, {
-    method: 'POST',
-    body: JSON.stringify({ scheduledStart, scheduledEnd }),
-export function scheduleApprovedJob(jobId: string, serviceDate: string) {
+export function scheduleApprovedJob(jobId: string, scheduledStart: string, scheduledEnd: string, assignedCrew?: string): Promise<{ job: JobRecord }>;
+export function scheduleApprovedJob(jobId: string, serviceDate: string): Promise<{ job: JobRecord }>;
+export function scheduleApprovedJob(jobId: string, firstDate: string, secondDate?: string, assignedCrew?: string) {
+  if (secondDate !== undefined) {
+    return request<{ job: JobRecord }>(`/api/jobs/${encodeURIComponent(jobId)}/schedule`, {
+      method: 'POST',
+      body: JSON.stringify({ scheduledStart: firstDate, scheduledEnd: secondDate, assignedCrew }),
+    });
+  }
   return request<{ job: JobRecord }>(`/api/jobs/${encodeURIComponent(jobId)}`, {
     method: 'PATCH',
-    body: JSON.stringify({ serviceDate, status: 'scheduled' }),
+    body: JSON.stringify({ serviceDate: firstDate, status: 'scheduled' }),
   });
 }
 
@@ -192,4 +206,58 @@ export function recordInvoicePayment(invoiceId: string, input: {
     method: 'POST',
     body: JSON.stringify(input),
   });
+}
+
+export type Employee = {
+  id: string;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  role: string | null;
+  startDate: string | null;
+  status: 'active' | 'inactive';
+};
+
+export function getEmployees() {
+  return request<{ teamMembers: Employee[] }>('/api/team-members');
+}
+
+export function saveEmployee(employee: Omit<Employee, 'id'>, id?: string) {
+  return request<{ teamMember: Employee }>(id ? `/api/team-members/${encodeURIComponent(id)}` : '/api/team-members', {
+    method: id ? 'PATCH' : 'POST',
+    body: JSON.stringify(employee),
+  });
+}
+
+export function saveCustomerRate(id: string, billingRate: BillingRate | null) {
+  return request<{ customer: Omit<CustomerRecord, 'properties'> }>(`/api/customers/${encodeURIComponent(id)}/billing-rate`, {
+    method: 'PATCH', body: JSON.stringify({ billingRate }),
+  });
+}
+
+export type WorkdeskTimeEntry = {
+  id: string; jobId: string; entryDate: string; worker: string; role: string;
+  start: string; end: string; breakMinutes: number; billableMinutes: number; notes: string;
+};
+
+export function getWorkdeskTime() {
+  return request<{ entries: WorkdeskTimeEntry[] }>('/api/workdesk-time');
+}
+
+export function saveWorkdeskTime(entry: Omit<WorkdeskTimeEntry, 'entryDate' | 'billableMinutes'> & { date: string }) {
+  return request('/api/workdesk-time', { method: 'POST', body: JSON.stringify(entry) });
+}
+
+export function deleteWorkdeskTime(id: string) {
+  return request(`/api/workdesk-time/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export function rescheduleJob(jobId: string, scheduledStart: string, scheduledEnd: string) {
+  return request<{ job: JobRecord }>(`/api/jobs/${encodeURIComponent(jobId)}/reschedule`, {
+    method: 'POST', body: JSON.stringify({ scheduledStart, scheduledEnd }),
+  });
+}
+
+export function cancelJob(jobId: string) {
+  return request<{ job: JobRecord }>(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' });
 }

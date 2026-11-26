@@ -150,6 +150,8 @@ export const customers = pgTable(
     email: text("email"),
     phone: text("phone"),
     notes: text("notes"),
+    billingRateType: text("billing_rate_type"),
+    billingRateCents: bigint("billing_rate_cents", { mode: "number" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -243,6 +245,7 @@ export const jobs = pgTable(
     title: text("title").notNull(),
     description: text("description"),
     fixedPriceCents: bigint("fixed_price_cents", { mode: "number" }),
+    hourlyRateCents: bigint("hourly_rate_cents", { mode: "number" }),
     currency: char("currency", { length: 3 }).notNull().default("USD"),
     status: jobStatusEnum("status").notNull().default("lead"),
     scheduledStart: timestamp("scheduled_start", { withTimezone: true }),
@@ -410,6 +413,7 @@ export const teamMembers = pgTable(
     email: text("email"),
     phone: text("phone"),
     role: text("role"),
+    startDate: date("start_date"),
     status: teamMemberStatusEnum("status").notNull().default("active"),
     notes: text("notes"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -611,3 +615,16 @@ export const changeOrders = pgTable(
     uniqueIndex("change_orders_public_token_idx").on(table.publicToken).where(sql`${table.publicToken} IS NOT NULL`),
   ],
 );
+
+export const workdeskTimeEntries = pgTable("workdesk_time_entries", {
+  id: uuid("id").primaryKey(),
+  jobId: uuid("job_id").notNull().references(() => jobs.id),
+  entryDate: date("entry_date").notNull(),
+  worker: text("worker").notNull(),
+  role: text("role").notNull(),
+  start: text("start_time").notNull(),
+  end: text("end_time").notNull(),
+  breakMinutes: integer("break_minutes").notNull(),
+  billableMinutes: integer("billable_minutes").notNull(),
+  notes: text("notes").notNull(),
+}, (table) => [index("workdesk_time_entries_job_idx").on(table.jobId)]);

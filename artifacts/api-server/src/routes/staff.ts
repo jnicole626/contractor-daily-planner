@@ -3,6 +3,8 @@ import { Router, type IRouter, type Request, type Response } from "express";
 import { z } from "zod/v4";
 import { requireOwnerRole, requireStaffAccess } from "../middlewares/staffAuth";
 
+import { usePrivateAuth } from "../middlewares/privateAuth";
+
 const router: IRouter = Router();
 const invitationSchema = z.object({
   email: z.string().trim().email().max(254),
@@ -34,6 +36,10 @@ router.post(
   "/staff/invitations",
   requireOwnerRole,
   async (req: Request, res: Response): Promise<void> => {
+    if (usePrivateAuth()) {
+      res.status(503).json({ error: "Staff invitations require the staff authentication provider. Private sign-in is for the owner." });
+      return;
+    }
     const parsed = invitationSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: "Enter a valid staff email address." });
@@ -100,7 +106,6 @@ router.post(
       const invitation = await clerkClient.invitations.createInvitation({
         emailAddress,
         redirectUrl: getInvitationRedirectUrl(req),
-        redirectUrl: "/sign-up",
         publicMetadata: { role: "staff" },
         notify: true,
       });
