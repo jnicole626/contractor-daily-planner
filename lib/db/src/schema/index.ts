@@ -410,6 +410,7 @@ export const teamMembers = pgTable(
     email: text("email"),
     phone: text("phone"),
     role: text("role"),
+    startDate: date("start_date"),
     status: teamMemberStatusEnum("status").notNull().default("active"),
     notes: text("notes"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

@@ -166,6 +166,7 @@ const teamSchema = z.object({
   email: z.union([z.string().trim().email().max(254), z.literal("")]).optional().default(""),
   phone: z.string().trim().max(80).optional().default(""),
   role: z.string().trim().max(120).optional().default(""),
+  startDate: dateOnlySchema.nullable().optional(),
   status: z.enum(["active", "inactive"]).default("active"),
   notes: z.string().trim().max(10_000).optional().default(""),
   availability: z.array(availabilityItemSchema).max(7).optional().default([]),
@@ -349,7 +350,7 @@ router.post("/team-members", async (req, res) => {
     const teamMember = await db.transaction(async (tx) => {
       const [member] = await tx.insert(teamMembers).values({
         name: parsed.data.name, email: parsed.data.email || null, phone: parsed.data.phone || null,
-        role: parsed.data.role || null, status: parsed.data.status, notes: parsed.data.notes || null,
+        role: parsed.data.role || null, startDate: parsed.data.startDate ?? null, status: parsed.data.status, notes: parsed.data.notes || null,
       }).returning();
       if (parsed.data.availability.length) await tx.insert(teamMemberAvailability).values(parsed.data.availability.map((item) => ({ ...item, teamMemberId: member!.id })));
       return member;
@@ -409,6 +410,7 @@ router.post("/jobs", async (req, res) => {
 });
 
 const jobScheduleSchema = z.object({
+  assignedCrew: z.string().trim().max(180).optional(),
   scheduledStart: z.string().datetime({ offset: true }),
   scheduledEnd: z.string().datetime({ offset: true }),
 }).refine((value) => new Date(value.scheduledEnd) > new Date(value.scheduledStart));
@@ -428,6 +430,7 @@ router.post("/jobs/:jobId/schedule", async (req, res) => {
     }
     const [job] = await db.update(jobs).set({
       status: "scheduled", scheduledStart, scheduledEnd, serviceDate: dateKey,
+      ...(parsed.data.assignedCrew === undefined ? {} : { assignedCrew: parsed.data.assignedCrew || null }),
     }).where(and(eq(jobs.id, jobId), eq(jobs.status, "approved"))).returning();
     if (!job) return fail(res, 409, "This job is no longer waiting to be scheduled. Refresh the job list.");
     return res.json({ job });
@@ -535,6 +538,7 @@ const teamUpdateSchema = z.object({
   email: z.union([z.string().trim().email().max(254), z.literal(""), z.null()]).optional(),
   phone: z.union([z.string().trim().max(80), z.null()]).optional(),
   role: z.union([z.string().trim().max(120), z.null()]).optional(),
+  startDate: dateOnlySchema.nullable().optional(),
   status: z.enum(["active", "inactive"]).optional(),
   notes: z.union([z.string().trim().max(10_000), z.null()]).optional(),
 }).refine((value) => Object.keys(value).length > 0, "Provide at least one team-member field.");
