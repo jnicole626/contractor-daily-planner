@@ -9,6 +9,7 @@ type GoogleWindow = Window & {
         initTokenClient: (options: {
           client_id: string;
           scope: string;
+          login_hint?: string;
           callback: (response: GoogleTokenResponse) => void;
           error_callback?: (error: { type?: string }) => void;
         }) => GoogleTokenClient;
@@ -49,7 +50,8 @@ export function useGoogleCalendar() {
   const [email, setEmail] = useState('');
   const [connecting, setConnecting] = useState(false);
   const pending = useRef(false);
-  const connect = useCallback(async () => {
+  const connect = useCallback(async (accountEmail = '') => {
+    const expectedEmail = accountEmail.trim().toLowerCase();
     if (!clientId) {
       setStatus('Google Calendar needs VITE_GOOGLE_CLIENT_ID configured in Replit.');
       return;
@@ -66,12 +68,16 @@ export function useGoogleCalendar() {
       const tokenClient = google.accounts!.oauth2!.initTokenClient({
         client_id: clientId,
         scope: GOOGLE_SCOPES,
+        login_hint: expectedEmail || undefined,
         callback: async (response) => {
           try {
             if (response.error || !response.access_token) throw new Error('Choose your work account and approve calendar access.');
             const identity = await fetch('https://openidconnect.googleapis.com/v1/userinfo', { headers: { Authorization: `Bearer ${response.access_token}` } });
             const account: { email?: string } = await identity.json();
             if (!identity.ok || !account.email) throw new Error('Could not verify the Google account. Connect again.');
+            if (expectedEmail && account.email.toLowerCase() !== expectedEmail) {
+              throw new Error(`Google returned ${account.email}. Sign in with ${expectedEmail} and try again.`);
+            }
             setEmail(account.email);
             setAccessToken(response.access_token);
             setStatus('');
@@ -79,9 +85,9 @@ export function useGoogleCalendar() {
             setStatus(error instanceof Error ? error.message : 'Google Calendar could not connect.');
           } finally { finish(); }
         },
-        error_callback: () => { finish(); setStatus('Google sign-in was closed or could not complete. Try again.'); },
+        error_callback: () => { finish(); setStatus('Google sign-in was closed or could not complete. Try again or open Workdesk directly if you are in Replit Preview.'); },
       });
-      tokenClient.requestAccessToken({ prompt: 'select_account' });
+      tokenClient.requestAccessToken({ prompt: expectedEmail ? 'consent' : 'select_account consent' });
     } catch (error) {
       finish();
       setStatus(error instanceof Error ? error.message : 'Google sign-in could not load.');
