@@ -28,6 +28,7 @@ export type DirectJobInput = {
   title: string;
   description: string;
   fixedPriceCents: number | null;
+  hourlyRateCents?: number | null;
   serviceDate: string;
   scheduledStart: string;
   scheduledEnd: string;
