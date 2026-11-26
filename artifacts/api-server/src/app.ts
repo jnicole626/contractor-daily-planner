@@ -9,6 +9,7 @@ import {
   clerkProxyMiddleware,
   getClerkProxyHost,
 } from "./middlewares/clerkProxyMiddleware";
+import { getPrivateSession, privateLogin, privateLogout, protectPrivateWrites, usePrivateAuth } from "./middlewares/privateAuth";
 import { logger } from "./lib/logger";
 import { initializeEstimateMailer } from "./lib/mailer-bootstrap";
 
@@ -35,20 +36,35 @@ app.use(
   }),
 );
 
-app.use(CLERK_PROXY_PATH, clerkProxyMiddleware());
+const clerkProxy = clerkProxyMiddleware();
+app.use(CLERK_PROXY_PATH, (req, res, next) => {
+  if (usePrivateAuth()) { next(); return; }
+  clerkProxy(req, res, next);
+});
 
-app.use(cors({ credentials: true, origin: true }));
+const clerkCors = cors({ credentials: true, origin: true });
+app.use((req, res, next) => {
+  if (usePrivateAuth()) { next(); return; }
+  clerkCors(req, res, next);
+});
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-app.use(
-  clerkMiddleware((req) => ({
+app.use(protectPrivateWrites);
+app.get("/api/session", getPrivateSession);
+app.post("/api/session/login", privateLogin);
+app.post("/api/session/logout", privateLogout);
+
+const authenticateWithClerk = clerkMiddleware((req) => ({
     publishableKey: publishableKeyFromHost(
       getClerkProxyHost(req) ?? "",
       process.env.CLERK_PUBLISHABLE_KEY,
     ),
-  })),
-);
+  }));
+app.use((req, res, next) => {
+  if (usePrivateAuth()) { next(); return; }
+  return authenticateWithClerk(req, res, next);
+});
 
 app.use("/api", router);
 
