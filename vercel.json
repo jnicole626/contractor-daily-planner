@@ -1,0 +1,26 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "services": {
+    "api": {
+      "root": "artifacts/api-server",
+      "framework": "express",
+      "buildCommand": "pnpm run build",
+      "entrypoint": "dist/index.mjs"
+    },
+    "frontend": {
+      "root": "artifacts/contractor-planner",
+      "framework": "vite",
+      "buildCommand": "pnpm run build"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": { "service": "api" }
+    },
+    {
+      "source": "/(.*)",
+      "destination": { "service": "frontend" }
+    }
+  ]
+}
