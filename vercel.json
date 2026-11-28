@@ -4,7 +4,7 @@
     "api": {
       "root": "artifacts/api-server",
       "framework": "express",
-      "buildCommand": "pnpm run build",
+      "buildCommand": "if [ \"$VERCEL_ENV\" = \"production\" ]; then pnpm --filter @workspace/db exec drizzle-kit migrate; fi && pnpm run build",
       "entrypoint": "src/index.ts"
     },
     "frontend": {
