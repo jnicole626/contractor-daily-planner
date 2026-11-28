@@ -2,15 +2,11 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "services": {
     "api": {
-      "root": "artifacts/api-server",
+      "root": ".",
       "framework": "express",
-      "buildCommand": "if [ \"$VERCEL_ENV\" = \"production\" ]; then pnpm --filter @workspace/db exec drizzle-kit migrate; fi && pnpm run build",
-      "entrypoint": "src/app.ts",
-      "functions": {
-        "**": {
-          "includeFiles": "node_modules/pdfkit/**"
-        }
-      }
+      "installCommand": "pnpm install --config.node-linker=hoisted",
+      "buildCommand": "if [ \"$VERCEL_ENV\" = \"production\" ]; then pnpm --filter @workspace/db exec drizzle-kit migrate; fi && pnpm --filter @workspace/api-server run build",
+      "entrypoint": "artifacts/api-server/src/app.ts"
     },
     "frontend": {
       "root": "artifacts/contractor-planner",
