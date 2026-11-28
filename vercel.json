@@ -5,7 +5,12 @@
       "root": "artifacts/api-server",
       "framework": "express",
       "buildCommand": "if [ \"$VERCEL_ENV\" = \"production\" ]; then pnpm --filter @workspace/db exec drizzle-kit migrate; fi && pnpm run build",
-      "entrypoint": "src/app.ts"
+      "entrypoint": "src/app.ts",
+      "functions": {
+        "**": {
+          "includeFiles": "node_modules/pdfkit/**"
+        }
+      }
     },
     "frontend": {
       "root": "artifacts/contractor-planner",
